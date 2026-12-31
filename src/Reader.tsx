@@ -45,7 +45,8 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
   live.current = { settings, marks, panel, sel, active }
 
   /* ---------- kaldığın yer ---------- */
-  const hush = (ms = 700) => { quiet.current = Math.max(quiet.current === Infinity ? 0 : quiet.current, performance.now() + ms) }
+  // Infinity: kitap daha açılmadı. Açılış ne kadar sürerse sürsün, ilk yer bildirimi okuma sayılmaz.
+  const hush = (ms = 700) => { if (quiet.current !== Infinity) quiet.current = Math.max(quiet.current, performance.now() + ms) }
   const save = useCallback(async () => {
     clearTimeout(pending.current)
     pending.current = 0

@@ -174,7 +174,9 @@ export async function download(b: Book) {
   const res = await call(cfg, `/contents/kitaplar/${filePath(b)}`, {}, 'application/vnd.github.raw+json')
   if (res.status === 404) throw new SyncError('Kitabın dosyası depoda yok. Eklediğin cihazda uygulamayı açıp eşitlenmesini bekle.')
   if (!res.ok) throw fail(res, 'Kitap indirilemedi')
-  await db.putFile(b.id, await res.blob())
+  const file = await res.blob()
+  if (file.size !== b.size) throw new SyncError('Kitap eksik indi. Bağlantını kontrol edip yeniden dene.')
+  await db.putFile(b.id, file)
 }
 
 let openBook: string | null = null

@@ -79,12 +79,15 @@ export async function select(page: Page) {
 export class FakeGitHub {
   files = new Map<string, { sha: string; body: Buffer }>()
   isPrivate = true
+  /** Yavaş bağlantı taklidi (ms). */
+  delay = 0
   n = 0
   log: string[] = []
   async attach(ctx: BrowserContext) {
     await ctx.route('https://api.github.com/**', async route => {
       const req = route.request(), headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' }
       const json = (status: number, body: unknown) => route.fulfill({ status, headers, contentType: 'application/json', body: JSON.stringify(body) })
+      if (this.delay) await new Promise(r => setTimeout(r, this.delay))
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
       if (req.headers().authorization !== 'Bearer deneme') return json(401, {})
       const path = new URL(req.url()).pathname.replace('/repos/ben/veri', '')

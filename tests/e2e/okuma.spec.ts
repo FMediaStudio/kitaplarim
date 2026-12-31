@@ -310,6 +310,58 @@ test('iki cihaz arasında kitap, not ve kaldığın yer eşitlenir', async ({ br
   await ctx2.close()
 })
 
+test('yavaş bağlantıda gelen yer, burada okunmuş sayılmaz', async ({ page, browser }, info) => {
+  const gh = new FakeGitHub()
+  await gh.attach(page.context())
+  await add(page, 'a.epub', epub(), /Issız Ağaç/)
+  await connect(page, 'Bir')
+  await expect(page.getByText('Son eşitleme', { exact: false })).toBeVisible()
+  const c2 = await browser.newContext({ ...info.project.use as object, viewport: { width: 700, height: 900 }, baseURL: 'http://localhost:4173', serviceWorkers: 'block' })
+  await gh.attach(c2)
+  const p2 = await c2.newPage()
+  await connect(p2, 'İki')
+  await p2.goto('/#/')
+  await open(p2, /Issız Ağaç/)
+  const go = async (p: Page, n: string) => { if (p === p2 || phone(p)) await tool(p, 'İçindekiler').click(); await tool(p, n).click(); await p.waitForTimeout(1200) }
+  await go(p2, 'Bölüm 2')
+  await p2.getByRole('link', { name: /Kitaplarım/ }).click()
+  await p2.waitForTimeout(1200)
+  await page.goto('/#/')
+  await open(page, /Issız Ağaç/); await page.waitForTimeout(1200)
+  await page.getByRole('link', { name: /Kitaplarım/ }).click()
+  await page.waitForTimeout(1200)
+  await open(p2, /Issız Ağaç/); await go(p2, 'Bölüm 5')
+  await p2.getByRole('link', { name: /Kitaplarım/ }).click()
+  await p2.waitForTimeout(1200)
+  gh.delay = 1100
+  await open(page, /Issız Ağaç/)
+  await expect(page.getByText(/İki cihazında kaldığın yer(e geçildi|den açıldı)/)).toBeVisible({ timeout: 15_000 })
+  await page.waitForTimeout(4000)
+  const a = await pos(page), b = await pos(p2)
+  expect([a.label, a.loc, a.at]).toEqual(['Bölüm 5', b.loc, b.at])
+  await c2.close()
+})
+
+test('yarım inen kitap kaydedilmez, sonra yeniden iner', async ({ page, browser }) => {
+  const gh = new FakeGitHub()
+  await gh.attach(page.context())
+  await add(page, 'a.epub', epub(), /Issız Ağaç/)
+  await connect(page, 'Bir')
+  await expect(page.getByText('Son eşitleme', { exact: false })).toBeVisible()
+  const key = [...gh.files.keys()].find(k => k.startsWith('kitaplar/'))!, tam = gh.files.get(key)!.body
+  gh.files.get(key)!.body = tam.subarray(0, 500)
+  const c2 = await browser.newContext({ baseURL: 'http://localhost:4173', serviceWorkers: 'block' })
+  await gh.attach(c2)
+  const p2 = await c2.newPage()
+  await connect(p2, 'İki')
+  await expect(p2.getByText('Kitap eksik indi', { exact: false }).first()).toBeVisible()
+  gh.files.get(key)!.body = tam
+  await p2.goto('/#/')
+  await open(p2, /Issız Ağaç/)
+  expect(await bookFrame(p2).evaluate(() => document.body.textContent)).toContain('paragraf 1')
+  await c2.close()
+})
+
 test('herkese açık depo ve yanlış anahtar reddedilir', async ({ page }) => {
   const gh = new FakeGitHub()
   gh.isPrivate = false
