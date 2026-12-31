@@ -27,7 +27,7 @@ export function parseRecord(raw: unknown): DeviceRecord | null {
     isObj(m) && isStr(m.id) && isStr(m.bookId) && ID.test(m.bookId) && (m.kind === 'line' || m.kind === 'bookmark')
     && isStr(m.loc) && isStr(m.text) && isStr(m.note) && isStr(m.label) && COLORS.includes(m.color as string)
     && isNum(m.fraction) && isNum(m.createdAt) && isNum(m.updatedAt))
-  const clean = <T extends { seen?: Seen }>(x: T): T => ({ ...x, seen: parseSeen(x.seen) })
+  const clean = <T extends Versioned>(x: T): T => withSeen({ ...x, seen: parseSeen(x.seen) })
   return { v: 1, device: isStr(raw.device) ? raw.device : '', books: books.map(clean), marks: marks.map(clean) }
 }
 
@@ -60,19 +60,24 @@ export function union(a: Seen = {}, b: Seen = {}): Seen {
 }
 
 interface Versioned { updatedAt: number; deleted?: boolean; seen?: Seen }
+/** İlk sürümden kalan kayıtlarda bu bilgi yoktur; onlar kendi aralarında saate göre sıralanır. */
+export const withSeen = <T extends Versioned>(x: T): T => x.seen && Object.keys(x.seen).length ? x : { ...x, seen: { '00000000': x.updatedAt } }
+const text = (x: Versioned) => JSON.stringify(Object.entries(x).filter(([k]) => k !== 'seen').sort(([a], [b]) => a < b ? -1 : 1))
 /** Saklanacak yeni sürümü verir; yerelde bir şey değişmeyecekse null. */
 function mergeOne<T extends Versioned>(l: T | undefined, r: T, join: (older: T, newer: T) => T): T | null {
   if (!l) return r
   const o = order(l.seen, r.seen)
-  if (o === 'ayni' || o === 'yeni') return null
+  if (o === 'yeni') return null
+  // Aynı değişiklikler farklı sırayla birleşmiş olabilir: bütün cihazlar aynı metni seçer.
+  if (o === 'ayni') return text(r) > text(l) ? r : null
   if (o === 'eski') return r
   const seen = union(l.seen, r.seen)
   if (!l.deleted !== !r.deleted) return { ...(l.deleted ? r : l), seen } // biri silmiş, diğeri kullanmış: kalır
-  const [older, newer] = l.updatedAt < r.updatedAt || l.updatedAt === r.updatedAt && JSON.stringify(l) < JSON.stringify(r) ? [l, r] : [r, l]
+  const [older, newer] = l.updatedAt < r.updatedAt || l.updatedAt === r.updatedAt && text(l) < text(r) ? [l, r] : [r, l]
   return { ...join(older, newer), seen }
 }
 export const mergeBook = (l: Book | undefined, r: Book) => mergeOne(l, r, (_, n) => n)
-export const joinNotes = (a: string, b: string) => a.includes(b) ? a : b.includes(a) ? b : `${a}\n\n${b}`
+export const joinNotes = (a: string, b: string) => a.includes(b) ? a : b.includes(a) ? b : [...new Set([...a.split('\n\n'), ...b.split('\n\n')])].filter(Boolean).join('\n\n')
 export const mergeMark = (l: Mark | undefined, r: Mark) => mergeOne(l, r, (o, n) => ({ ...n, note: joinNotes(o.note, n.note) }))
 
 export const SAME_PLACE = 0.003

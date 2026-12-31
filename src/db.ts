@@ -1,5 +1,5 @@
 import { openDB, type DBSchema } from 'idb'
-import { joinNotes, mergeBook, mergeMark, union } from './merge'
+import { joinNotes, mergeBook, mergeMark, withSeen } from './merge'
 import { defaultSettings, type Book, type Mark, type Position, type RemotePosition, type Seen, type Settings } from './types'
 
 interface Schema extends DBSchema {
@@ -53,7 +53,7 @@ if (channel) channel.onmessage = tell
 const changed = () => { tell(); channel?.postMessage(0) }
 
 /* ---------- kitaplar ---------- */
-export const allBooks = async () => (await db).getAll('books')
+export const allBooks = async () => (await (await db).getAll('books')).map(withSeen)
 export const getBook = async (id: string) => (await db).get('books', id)
 export const getFile = async (id: string) => (await db).get('files', id)
 export const putFile = async (id: string, f: Blob) => { await (await db).put('files', f, id); changed() }
@@ -67,7 +67,7 @@ export async function addBook(b: Omit<Book, 'updatedAt' | 'seen'>, file: Blob, c
   const old = await tx.objectStore('books').get(b.id), at = stamp()
   tx.objectStore('files').put(file, b.id)
   tx.objectStore('covers').put(cover ?? new Blob(), b.id)
-  tx.objectStore('books').put({ ...b, updatedAt: at, seen: bump(old?.seen, at) })
+  tx.objectStore('books').put({ ...b, updatedAt: at, seen: bump(old && withSeen(old).seen, at) })
   await tx.done
   changed()
 }
@@ -78,8 +78,8 @@ export async function deleteBook(id: string) {
   const b = await tx.objectStore('books').get(id)
   if (b) {
     for (const m of await tx.objectStore('marks').index('bookId').getAll(id))
-      if (!m.deleted) tx.objectStore('marks').put({ ...m, deleted: true, updatedAt: at, seen: bump(m.seen, at) })
-    tx.objectStore('books').put({ ...b, deleted: true, updatedAt: at, seen: bump(b.seen, at) })
+      if (!m.deleted) tx.objectStore('marks').put({ ...m, deleted: true, updatedAt: at, seen: bump(withSeen(m).seen, at) })
+    tx.objectStore('books').put({ ...b, deleted: true, updatedAt: at, seen: bump(withSeen(b).seen, at) })
     for (const s of ['files', 'covers', 'positions'] as const) tx.objectStore(s).delete(id)
   }
   await tx.done
@@ -87,48 +87,68 @@ export async function deleteBook(id: string) {
   changed()
 }
 
+/** Başka cihazda silinen kitabı, buradaki yarım notla birlikte geri getirir. */
+export async function rescue(id: string, file: Blob, markId: string, note: string) {
+  const tx = (await db).transaction(['books', 'files', 'marks'], 'readwrite'), at = stamp()
+  const b = await tx.objectStore('books').get(id), m = await tx.objectStore('marks').get(markId)
+  if (m) tx.objectStore('marks').put({ ...m, note, deleted: false, updatedAt: at, seen: bump(withSeen(m).seen, at) })
+  if (b) tx.objectStore('books').put({ ...b, deleted: false, updatedAt: at, seen: bump(withSeen(b).seen, at) })
+  tx.objectStore('files').put(file, id)
+  await tx.done
+  changed()
+}
+
 /* ---------- kaldığın yer ---------- */
 export interface Place { loc: string; fraction: number; label: string }
 const normal = (p: Position | undefined): Position | undefined => p && (p.by ? p : { ...p, by: me, seen: { [me]: p.at } })
 
-async function writePlace(id: string, p: Place, seen?: Seen) {
+/** base: bu yer okunurken bilinen değişiklikler; verilmezse kayıttaki esas alınır. */
+async function writePlace(id: string, p: Place, base?: Seen): Promise<Position> {
   const tx = (await db).transaction('positions', 'readwrite')
   const old = normal(await tx.store.get(id)), at = stamp()
-  tx.store.put({ bookId: id, loc: p.loc, fraction: p.fraction, label: p.label, at, by: me, seen: bump(union(old?.seen, seen), at) })
+  const next: Position = { bookId: id, loc: p.loc, fraction: p.fraction, label: p.label, at, by: me, seen: bump(base ?? old?.seen, at) }
+  tx.store.put(next)
   await tx.done
+  return next
 }
 // Sekme kapanırken veritabanına yazılamayan son yer bir sonraki açılışta tamamlanır.
 const recovered = db.then(async () => {
   let keys: string[] = []
   try { keys = Object.keys(localStorage).filter(k => k.startsWith('yer:')) } catch { return }
   for (const k of keys) {
-    try { const p = JSON.parse(store.get(k)!); if (typeof p.loc === 'string' && Number.isFinite(p.fraction)) await writePlace(k.slice(4), p) } catch (e) { console.warn(e) }
+    try { const p = JSON.parse(store.get(k)!); if (typeof p.loc === 'string' && Number.isFinite(p.fraction)) await writePlace(k.slice(4), p, p.seen) } catch (e) { console.warn(e) }
     store.del(k)
   }
 }).catch(() => {})
 
 /** Anında yazar; asıl kayıt için savePlace beklenir. */
-export const notePlace = (id: string, p: Place) => store.set(`yer:${id}`, JSON.stringify({ loc: p.loc, fraction: p.fraction, label: p.label }))
-/** Burada okunan yeri kaydeder. seen verilirse o yerler de görülmüş sayılır. */
-export async function savePlace(id: string, p: Place, seen?: Seen) {
+export const notePlace = (id: string, p: Place, base?: Seen) => store.set(`yer:${id}`, JSON.stringify({ loc: p.loc, fraction: p.fraction, label: p.label, seen: base }))
+/**
+ * Burada okunan yeri kaydeder. base, ekranda duran yerin gördükleridir: başka bir sekme bu arada
+ * diğer cihazın yerini almışsa o yer görülmüş sayılmaz ve sessizce ezilmez, sorulur.
+ */
+export async function savePlace(id: string, p: Place, base?: Seen): Promise<Position> {
   await recovered
   const note = store.get(`yer:${id}`)
-  await writePlace(id, p, seen)
+  const saved = await writePlace(id, p, base)
   if (store.get(`yer:${id}`) === note) store.del(`yer:${id}`)
   changed()
+  return saved
 }
 /** Diğer cihazın yerini olduğu gibi alır; burada okunmuş sayılmaz. */
-export async function takePlace(id: string, r: RemotePosition) {
+export async function takePlace(id: string, r: RemotePosition): Promise<Position> {
+  const p: Position = { bookId: id, loc: r.loc, fraction: r.fraction, label: r.label, at: r.at, by: r.by, seen: r.seen }
   store.del(`yer:${id}`)
-  await (await db).put('positions', { bookId: id, loc: r.loc, fraction: r.fraction, label: r.label, at: r.at, by: r.by, seen: r.seen })
+  await (await db).put('positions', p)
   changed()
+  return p
 }
 export const allPositions = async () => { await recovered; return (await (await db).getAll('positions')).map(p => normal(p)!) }
 export const getPosition = async (id: string) => { await recovered; return normal(await (await db).get('positions', id)) }
 export const putPosition = async (p: Position) => { await (await db).put('positions', p); changed() }
 
 /* ---------- çizgi, not, yer imi ---------- */
-export const allMarks = async () => (await db).getAll('marks')
+export const allMarks = async () => (await (await db).getAll('marks')).map(withSeen)
 export const marksOf = async (bookId: string) =>
   (await (await db).getAllFromIndex('marks', 'bookId', bookId)).filter(m => !m.deleted).sort((a, b) => a.fraction - b.fraction || a.createdAt - b.createdAt)
 export async function addMark(m: Omit<Mark, 'id' | 'createdAt' | 'updatedAt' | 'seen'>): Promise<Mark> {
@@ -143,7 +163,7 @@ export async function editMark(id: string, patch: Partial<Pick<Mark, 'color' | '
   if (now) {
     const next = { ...now, ...patch }
     if (patch.note !== undefined && was !== undefined && now.note !== was) next.note = joinNotes(now.note, patch.note)
-    tx.store.put({ ...next, updatedAt: at, seen: bump(now.seen, at) })
+    tx.store.put({ ...next, updatedAt: at, seen: bump(withSeen(now).seen, at) })
   }
   await tx.done
   changed()
@@ -153,7 +173,7 @@ export async function editMark(id: string, patch: Partial<Pick<Mark, 'color' | '
 export async function applyRemote(books: Book[], marks: Mark[]) {
   const tx = (await db).transaction(['books', 'files', 'covers', 'positions', 'marks'], 'readwrite')
   const bs = tx.objectStore('books'), ms = tx.objectStore('marks')
-  const haveB = new Map((await bs.getAll()).map(b => [b.id, b])), haveM = new Map((await ms.getAll()).map(m => [m.id, m]))
+  const haveB = new Map((await bs.getAll()).map(b => [b.id, withSeen(b)])), haveM = new Map((await ms.getAll()).map(m => [m.id, withSeen(m)]))
   const newB = new Set<string>(), newM = new Set<string>()
   for (const r of marks) { const m = mergeMark(haveM.get(r.id), r); if (m) { haveM.set(r.id, m); newM.add(r.id) } }
   for (const r of books) { const b = mergeBook(haveB.get(r.id), r); if (b) { haveB.set(r.id, b); newB.add(r.id) } }

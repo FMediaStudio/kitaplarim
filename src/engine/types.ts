@@ -34,6 +34,8 @@ export interface Engine {
   setMarks(m: Mark[]): void
   clearSelection(): void
   search(q: string, signal: AbortSignal, progress: (part: number) => void): AsyncGenerator<SearchHit>
+  /** Aramada bulunan yere gider ve orayı işaretler. */
+  showHit(loc: string): Promise<void>
   clearSearch(): void
   /** Görünen yerden (ya da verilen seçimden) başlayan cümleler. */
   sentences(fromLoc?: string): Promise<{ list: Sentence[]; from: number }>
@@ -44,7 +46,7 @@ export interface Engine {
 
 export const markColors: Record<Mark['color'], string> = { altin: '#ecc983', mavi: '#a5cbf3', pembe: '#f4afc0' }
 // Koyu temalarda üstündeki yazı en az 4,5:1 karşıtlıkta okunur.
-const markGri: Record<Mark['color'], string> = { altin: '#7a5f1c', mavi: '#2d6198', pembe: '#94435a' }
+const markGri: Record<Mark['color'], string> = { altin: '#7a651a', mavi: '#2d6198', pembe: '#8a3468' }
 const markGece: Record<Mark['color'], string> = { altin: '#684f10', mavi: '#24507f', pembe: '#823650' }
 export const markColor = (c: Mark['color'], t: Settings['theme']) => (t === 'gece' ? markGece : t === 'gri' ? markGri : markColors)[c]
 export const themes: Record<Settings['theme'], { bg: string; ink: string; dark: boolean; spoken: string }> = {

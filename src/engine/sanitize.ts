@@ -23,6 +23,11 @@ export function sanitize(doc: Document): void {
     if (el.localName.toLowerCase() === 'link' && rel.includes('stylesheet') && !rel.includes('alternate')) el.setAttribute('rel', 'stylesheet')
     else swap(el, false)
   }
+  // Güvenlik kuralı (CSP) bunları zaten durdurur; kural bir gün gevşese bile kitap komut çalıştıramasın.
+  for (const el of doc.querySelectorAll('*')) for (const a of [...el.attributes]) {
+    const v = a.value.replace(/[\0-\x20]+/g, '')
+    if (/^on/i.test(a.localName) || a.localName === 'srcdoc' || a.localName === 'ping' || /^(javascript|vbscript):/i.test(v)) el.removeAttributeNode(a)
+  }
 }
 
 /** Bölümü okur, temizler ve yerine konacak yeni adresi verir. */

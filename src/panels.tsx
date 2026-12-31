@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { markColors, type Engine } from './engine/types'
 import { Icon } from './icons'
 import type { Mark, MarkColor, SearchHit, Settings, Theme, TocItem } from './types'
@@ -13,24 +13,19 @@ export function Toc({ items, current, onGo }: { items: TocItem[]; current?: stri
   return <ul className="toc" ref={ref}>{items.map((t, i) => <li key={i}><button type="button" aria-current={t.href === current ? 'true' : undefined} style={{ paddingLeft: 8 + t.depth * 16 }} onClick={() => onGo(t.href)}>{t.label}</button></li>)}</ul>
 }
 
-export function Notes({ marks, onGo, onSave, onDelete, onExport }: { marks: Mark[]; onGo(m: Mark): void; onSave(m: Mark, note: string, was: string): void; onDelete(m: Mark): void; onExport(): void }) {
+export function Notes({ marks, onGo, onDraft, onKeep, onDelete, onExport }: { marks: Mark[]; onGo(m: Mark): void; onDraft(m: Mark, text: string): void; onKeep(): void; onDelete(m: Mark): void; onExport(): void }) {
   const [edit, setEdit] = useState<string | null>(null)
   const [text, setText] = useState('')
-  const draft = useRef<{ m: Mark; text: string } | null>(null), save = useRef(onSave)
-  save.current = onSave
   // Yarım kalan not, panel kapansa da saklanır.
-  const commit = useCallback(() => {
-    const d = draft.current
-    draft.current = null
-    if (d && d.text.trim() !== d.m.note) save.current(d.m, d.text.trim(), d.m.note)
-  }, [])
-  useEffect(() => commit, [commit])
+  const keep = useRef(onKeep)
+  keep.current = onKeep
+  useEffect(() => () => keep.current(), [])
   if (!marks.length) return <p className="soluk">Henüz not yok. Kitapta bir cümleyi seçince altını çizebilir ve not ekleyebilirsin.</p>
   return <><ul className="notlar">{marks.map(m => <li key={m.id}>
     <button type="button" className="alinti" onClick={() => onGo(m)}>{m.kind === 'bookmark' ? <><Icon name="bookmark" size={18} fill /> Yer imi</> : <span style={{ textDecorationColor: markColors[m.color] }}>{m.text}</span>}</button>
-    {edit === m.id ? <form onSubmit={e => { e.preventDefault(); commit(); setEdit(null) }}><textarea aria-label="Not" autoFocus value={text} onChange={e => { setText(e.target.value); draft.current = { m: draft.current?.m ?? m, text: e.target.value } }} /><button className="dolu" type="submit">Notu kaydet</button></form> : m.note && <p className="notu">{m.note}</p>}
+    {edit === m.id ? <form onSubmit={e => { e.preventDefault(); onKeep(); setEdit(null) }}><textarea aria-label="Not" autoFocus value={text} onChange={e => { setText(e.target.value); onDraft(m, e.target.value) }} /><button className="dolu" type="submit">Notu kaydet</button></form> : m.note && <p className="notu">{m.note}</p>}
     <div className="satir"><span className="soluk">{[m.label, `%${Math.round(m.fraction * 100)}`].filter(Boolean).join(', ')}</span>
-      {edit !== m.id && <button type="button" onClick={() => { commit(); setText(m.note); setEdit(m.id) }}>{m.note ? 'Düzenle' : 'Not ekle'}</button>}
+      {edit !== m.id && <button type="button" onClick={() => { onKeep(); setText(m.note); setEdit(m.id) }}>{m.note ? 'Düzenle' : 'Not ekle'}</button>}
       <button type="button" className="icon" aria-label="Sil" onClick={() => onDelete(m)}><Icon name="trash" size={18} /></button></div>
   </li>)}</ul><button type="button" className="cerceve tam" onClick={onExport}><Icon name="share" size={20} />Notları dışa aktar</button></>
 }
@@ -51,7 +46,7 @@ export function MarkSheet({ mark, writing, onColor, onNote, onDraft, onSaveNote,
   </section>
 }
 
-interface Found { q: string; hits: SearchHit[]; state: 'bos' | 'araniyor' | 'bitti' }
+interface Found { q: string; hits: SearchHit[]; state: 'bos' | 'araniyor' | 'bitti'; at?: number }
 export const emptySearch = (): Found => ({ q: '', hits: [], state: 'bos' })
 
 export function Search({ engine, memo, onGo, onClose }: { engine: Engine; memo: { current: Found }; onGo(loc: string): void; onClose(): void }) {
@@ -65,7 +60,7 @@ export function Search({ engine, memo, onGo, onClose }: { engine: Engine; memo: 
     if (query.length < 2) return
     const c = stop.current = new AbortController(), found: SearchHit[] = []
     setHits([]); setState('araniyor'); setPart(0)
-    memo.current = { q: query, hits: found, state: 'bitti' }
+    memo.current = { q: query, hits: found, state: 'araniyor', at: memo.current.at }
     let shown = 0, told = 0
     for await (const h of engine.search(query, c.signal, p => { if (performance.now() - told > 200) { told = performance.now(); setPart(p) } })) {
       if (c.signal.aborted) return
@@ -74,12 +69,18 @@ export function Search({ engine, memo, onGo, onClose }: { engine: Engine; memo: 
       if (found.length >= 300) break
     }
     if (c.signal.aborted) return
+    memo.current.state = 'bitti'
     setHits(found); setState('bitti')
   }
+  const list = useRef<HTMLUListElement>(null)
+  useEffect(() => {
+    if (memo.current.state === 'araniyor') run() // yarıda kalan arama baştan tamamlanır
+    else if (memo.current.at !== undefined) list.current?.children[memo.current.at]?.scrollIntoView({ block: 'center' })
+  }, [])
   return <Sheet title="Kitapta ara" className="uzun" onClose={onClose}>
-    <form className="araform" onSubmit={e => { e.preventDefault(); run() }}><input type="search" autoFocus aria-label="Aranacak metin" value={q} onChange={e => setQ(e.target.value)} placeholder="En az iki harf yaz" /><button type="submit" className="dolu">Ara</button></form>
+    <form className="araform" onSubmit={e => { e.preventDefault(); memo.current.at = undefined; run() }}><input type="search" autoFocus aria-label="Aranacak metin" value={q} onChange={e => setQ(e.target.value)} placeholder="En az iki harf yaz" /><button type="submit" className="dolu">Ara</button></form>
     <p className="soluk" role="status">{state === 'araniyor' ? `Aranıyor… %${Math.round(part * 100)}${hits.length ? `, ${hits.length} sonuç` : ''}` : state === 'bitti' ? hits.length ? `${hits.length}${hits.length >= 300 ? '+' : ''} sonuç` : 'Sonuç yok. Kelimenin bir bölümünü yazmayı dene.' : ''}</p>
-    <ul className="sonuclar">{hits.map((h, i) => <li key={i}><button type="button" onClick={() => onGo(h.loc)}>{h.pre}<b>{h.match}</b>{h.post}{h.label && <span className="soluk">{h.label}</span>}</button></li>)}</ul>
+    <ul className="sonuclar" ref={list}>{hits.map((h, i) => <li key={i}><button type="button" aria-current={memo.current.at === i ? 'true' : undefined} onClick={() => { memo.current.at = i; onGo(h.loc) }}>{h.pre}<b>{h.match}</b>{h.post}{h.label && <span className="soluk">{h.label}</span>}</button></li>)}</ul>
   </Sheet>
 }
 

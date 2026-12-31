@@ -52,6 +52,36 @@ describe('birleştirme', () => {
     expect(r).toMatchObject({ note: 'ev\n\nokul', color: 'mavi', seen: { [A]: 5, [B]: 7 } })
     expect(mergeMark(x, r)).toEqual(r)
     expect(joinNotes('ev', 'ev ve okul')).toBe('ev ve okul')
+    expect(joinNotes('a1\n\nb1', 'b1\n\nc1')).toBe('a1\n\nb1\n\nc1')
+  })
+  it('rastgele üç cihazda hiçbir not kaybolmaz ve herkes aynı metne varır', () => {
+    let x = 7
+    const rnd = (n: number) => (x = (x * 48271) % 2147483647) % n
+    for (let tur = 0; tur < 1500; tur++) {
+      const ids = [A, B, C], clock = [864e5, 0, -72e5], sayac = [0, 0, 0]
+      const have = ids.map(() => mark({ note: '', seen: { [A]: 1 } })), written: { text: string; seen: Seen }[] = []
+      const take = (i: number, m: Mark) => { have[i] = mergeMark(have[i], m) ?? have[i] }
+      for (let k = 0; k < 12; k++) {
+        const i = rnd(3)
+        if (rnd(2)) take(i, have[rnd(3)])
+        else {
+          const at = clock[i] + 1e6 + k + ++sayac[i], text = `not ${k}.`
+          have[i] = { ...have[i], note: have[i].note ? `${have[i].note}\n\n${text}` : text, updatedAt: at, seen: { ...have[i].seen, [ids[i]]: (have[i].seen![ids[i]] ?? 0) + 1 } }
+          written.push({ text, seen: have[i].seen! })
+        }
+      }
+      for (let k = 0; k < 4; k++) for (const i of [0, 1, 2]) for (const j of [0, 1, 2]) take(i, have[j])
+      expect(have[1]).toEqual(have[0]); expect(have[2]).toEqual(have[0])
+      const lines = have[0].note.split('\n\n')
+      expect(new Set(lines).size).toBe(lines.length)
+      for (const w of written) expect(lines).toContain(w.text)
+      for (const i of [0, 1, 2]) expect(mergeMark(have[i], have[(i + 1) % 3])).toBeNull()
+    }
+  })
+  it('ilk sürümden kalan kayıtlar da birleşir', () => {
+    const eski = (p: Partial<Mark>) => parseRecord({ v: 1, books: [], marks: [{ ...mark(p), bookId: 'a'.repeat(16) }] })!.marks[0]
+    expect(mergeMark(eski({ note: 'x', updatedAt: 1 }), eski({ note: 'y', updatedAt: 2 }))?.note).toBe('y')
+    expect(mergeMark(eski({ note: 'y', updatedAt: 2 }), eski({ note: 'x', updatedAt: 1 }))).toBeNull()
   })
   it('silmeden habersiz düzenlenen kalır, bilerek silinen silinir', () => {
     const live = mark({ note: 'x', updatedAt: 5, seen: { [A]: 5 } })

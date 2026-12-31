@@ -311,6 +311,12 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
         if (found.length) { hits.set(p.n, found); paint(p) }
       }
     },
+    async showHit(loc) {
+      const l = parsePdfLoc(loc)
+      if (l?.from != null && !hits.get(l.page)?.some(h => h[0] === l.from)) hits.set(l.page, [[l.from, l.to!]])
+      await engine.goTo(loc)
+      if (l && pages[l.page - 1]) paint(pages[l.page - 1])
+    },
     clearSearch() { hits = new Map(); pages.forEach(paint) },
     async sentences(fromLoc) {
       const l = fromLoc ? parsePdfLoc(fromLoc) : null

@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test'
-import { add, bookFrame, connect, epub, FakeGitHub, fakeVoice, open, pos, select } from './araclar'
+import { add, bookFrame, connect, epub, FakeGitHub, fakeVoice, open, pos, select, turn } from './araclar'
 
 const phone = (p: Page) => p.viewportSize()!.width < 1000
 const tool = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
@@ -58,6 +58,12 @@ for (const [ad, saat] of [['saatler doğru', 0], ['bir cihazın saati bir gün i
     await cut(b, false)
     await sync(b); await sync(a)
     expect([(await pos(a)).label, (await pos(b)).label]).toEqual(['Bölüm 5', 'Bölüm 4'])
+    await home(b); await open(b, /Issız Ağaç/)
+    // Geri: karar ertelenir, kitaptan çıkılmaz, soru sonra yeniden gelir.
+    await expect(b.getByRole('dialog', { name: 'Diğer cihazdaki yer' })).toBeVisible()
+    await b.goBack()
+    await expect(b.getByRole('dialog', { name: 'Diğer cihazdaki yer' })).toHaveCount(0)
+    await expect(b.getByTestId('metin')).toBeVisible()
     await home(b); await open(b, /Issız Ağaç/)
     await b.getByRole('dialog', { name: 'Diğer cihazdaki yer' }).getByRole('button', { name: /noktasına git/ }).click()
     await expect.poll(async () => (await pos(b)).label).toBe('Bölüm 5')
@@ -216,4 +222,57 @@ test('bölüm yüklenirken duraklatıp sürdürmek ya da ileri almak bölüm atl
   const said: string[] = await page.evaluate(() => (window as any).said)
   const order = [...new Set(said.map(s => s.match(/Bölüm (\d)/)?.[1]).filter(Boolean))]
   expect(order).toEqual(['1', '2', '3', '4', '5', '6'])
+})
+
+test('kitap iki sekmede açıkken diğer cihazın yeri sessizce ezilmez', async ({ browser }, info) => {
+  const gh = new FakeGitHub(), a = await device(browser, info, gh, 'Bilgisayar')
+  await home(a); await add(a, 'a.epub', epub(), /Issız Ağaç/); await readTo(a, 2); await sync(a)
+  const tel = await device(browser, info, gh, 'Telefon')
+  await home(a); await open(a, /Issız Ağaç/)
+  const sekme2 = await a.context().newPage()
+  await sekme2.goto('/#/esitleme')
+  await readTo(tel, 5); await sync(tel)
+  // Birinci sekme eşitlenemezken ikinci sekme telefonun yerini kaydeder.
+  await cut(a, true)
+  await sync(sekme2)
+  expect((await pos(a)).label).toBe('Bölüm 5')
+  await turn(a); await a.waitForTimeout(1200)
+  await cut(a, false)
+  await a.evaluate(() => dispatchEvent(new Event('online')))
+  await expect(a.getByRole('dialog', { name: 'Diğer cihazdaki yer' })).toContainText('Bölüm 5')
+  await sync(sekme2); await sync(tel)
+  expect((await pos(tel)).label).toBe('Bölüm 5')
+})
+
+test('yazılmakta olan not, kitap diğer cihazda silinse de kaybolmaz', async ({ browser }, info) => {
+  const gh = new FakeGitHub(), a = await device(browser, info, gh, 'Bir')
+  await home(a); await add(a, 'a.epub', epub(), /Issız Ağaç/); await sync(a)
+  const b = await device(browser, info, gh, 'İki')
+  await home(b); await open(b, /Issız Ağaç/); await select(b); await b.getByRole('button', { name: 'Mavi ile çiz' }).click()
+  await sync(b); await sync(a) // çizgiyi iki cihaz da biliyor
+  await home(b); await open(b, /Issız Ağaç/)
+  if (phone(b)) await tool(b, 'Notlar').click()
+  await tool(b, 'Not ekle').click()
+  await b.getByLabel('Not', { exact: true }).fill('tam yazarken')
+  await home(a); await a.getByRole('button', { name: /seçenekleri/ }).click(); await tool(a, 'Kitabı sil').click(); await sync(a)
+  await b.evaluate(() => dispatchEvent(new Event('online')))
+  await expect(b.getByText(/geri getirildi/)).toBeVisible()
+  await sync(b); await sync(a)
+  for (const p of [a, b]) {
+    expect((await rows(p, 'marks')).filter(m => !m.deleted).map(m => m.note)).toEqual(['tam yazarken'])
+    expect((await rows(p, 'files')).length).toBe(1)
+  }
+})
+
+test('geç yüklenen yazı tipi ve pencere değişikliği okuma sayılmaz', async ({ page }) => {
+  await page.goto('/'); await add(page, 'a.epub', epub(), /Issız Ağaç/)
+  await readTo(page, 3)
+  const ilk = await pos(page)
+  await page.context().route('**/fonts/**', async r => { await new Promise(k => setTimeout(k, 1500)); await r.continue() })
+  await page.reload(); await open(page, /Issız Ağaç/)
+  await page.waitForTimeout(2500)
+  const v = page.viewportSize()!
+  await page.setViewportSize({ width: v.width - 60, height: v.height - 80 }); await page.waitForTimeout(1200)
+  await page.setViewportSize(v); await page.waitForTimeout(1200)
+  expect(await pos(page)).toEqual(ilk)
 })

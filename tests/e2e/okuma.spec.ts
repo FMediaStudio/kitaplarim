@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { add, bars, bookFrame, connect, epub, FakeGitHub, fakeVoice, mobi, open, pdf, pos, select } from './araclar'
+import { add, bars, bookFrame, connect, epub, FakeGitHub, fakeVoice, mobi, open, pdf, pos, select, turn } from './araclar'
 
 const phone = (p: Page) => p.viewportSize()!.width < 1000
 const errors: string[] = []
@@ -14,7 +14,7 @@ test('kitap eklenir, okunur ve kaldığı yerden açılır', async ({ page }) =>
   await expect(page.getByRole('link', { name: /Issız Ağaç/ })).toContainText('Yeni')
   await open(page, /Issız Ağaç/)
   expect(await pos(page)).toBeUndefined()
-  for (let i = 0; i < 4; i++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(350) }
+  for (let i = 0; i < 4; i++) { await turn(page); await page.waitForTimeout(350) }
   await page.waitForTimeout(900)
   const a = await pos(page)
   expect(a.fraction).toBeGreaterThan(0)
@@ -124,7 +124,7 @@ test('ses motoru yanıt vermezse takılı kalmaz', async ({ page }) => {
 test('ayarlar uygulanır ve yeri bozmaz', async ({ page }) => {
   await add(page, 'a.epub', epub(), /Issız Ağaç/)
   await open(page, /Issız Ağaç/)
-  await page.keyboard.press('ArrowRight'); await page.waitForTimeout(1200)
+  await turn(page); await page.waitForTimeout(1200)
   const a = await pos(page)
   await bars(page)
   await tool(page, 'Yazı').click()
@@ -191,7 +191,7 @@ test('MOBI ve FB2 açılır, çizgi ve yer korunur', async ({ page }) => {
   await page.goto('/#/')
   await add(page, 'm.mobi', mobi('Mobi Kitabı'), /Mobi Kitabı.*Mobi Yazarı/)
   await open(page, /Mobi Kitabı/)
-  for (let i = 0; i < 3; i++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(350) }
+  for (let i = 0; i < 3; i++) { await turn(page); await page.waitForTimeout(350) }
   const text = await select(page)
   await page.getByRole('button', { name: 'Altın ile çiz' }).click()
   await page.waitForTimeout(900)
@@ -290,7 +290,7 @@ test('iki cihaz arasında kitap, not ve kaldığın yer eşitlenir', async ({ br
 
   // 3. Telefon çevrimdışıyken ikisinde de ilerlenir; telefon bağlanınca sorar.
   await ctx2.setOffline(true)
-  await p2.keyboard.press('ArrowRight'); await p2.waitForTimeout(1200)
+  await turn(p2); await p2.waitForTimeout(1200)
   await open(page, /Issız Ağaç/)
   if (phone(page)) await tool(page, 'İçindekiler').click()
   await tool(page, 'Bölüm 5').click()

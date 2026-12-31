@@ -4,12 +4,12 @@ import { openEngine, type Engine, type Location, type Selected } from './engine/
 import { shareNotes } from './exportNotes'
 import { fileFor } from './importBook'
 import { Icon, Solid } from './icons'
-import { settle } from './merge'
+import { settle, union } from './merge'
 import { MarkSheet, Notes, Search, StyleSheet, emptySearch, Toc, VoiceSheet } from './panels'
 import { goHome, homeLink, useBackCloses } from './nav'
 import * as sync from './sync'
 import { Speaker, voicesFor, type SpeakState } from './tts'
-import type { Book, Mark, MarkColor, RemotePosition, Settings } from './types'
+import type { Book, Mark, MarkColor, Position, RemotePosition, Settings } from './types'
 import { ago, notify, Sheet } from './ui'
 
 type Panel = null | 'icindekiler' | 'notlar' | 'ara' | 'yazi' | 'ses'
@@ -41,8 +41,17 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
   const [timer, setTimer] = useState<number | 'bolum'>(0)
   const [ask, setAsk] = useState<RemotePosition | null>(null)
 
-  const quiet = useRef(Infinity), baseline = useRef(-1), latest = useRef<Location | null>(null), pending = useRef(0)
+  const baseline = useRef(-1), latest = useRef<Location | null>(null), pending = useRef(0)
+  /** Ekranda duran yer. Başka sekmeler kaydı değiştirebileceği için karar ve kayıt buna göre yapılır. */
+  const shown = useRef<Position | undefined>(undefined)
   const free = useRef(0), draft = useRef<{ id: string; was: string; text: string } | null>(null)
+  const drafting = (m: Mark, text: string) => {
+    if (draft.current?.id !== m.id) keepDraft()
+    draft.current = { id: m.id, was: draft.current?.was ?? m.note, text }
+  }
+  const askBox = useRef<HTMLElement>(null)
+  // Soru bir kez odaklanır; o sırada bir yere yazılıyorsa yazı bölünmez.
+  useEffect(() => { if (ask && !document.activeElement?.matches('input,textarea')) askBox.current?.focus({ preventScroll: true }) }, [ask])
   const live = useRef({ settings, marks, panel, sel, active, covered: false })
   live.current = { settings, marks, panel, sel, active, covered: chrome && !wide }
   /** Kayıt yazılamazsa kullanıcı bilmeli; sessizce kaybolmasın. */
@@ -66,46 +75,48 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
   const unbox = () => { if (boxes.current) { boxes.current = false; engine.current?.clearSearch() } }
   const closeAll = useCallback(() => {
     keepDraft()
-    setPanel(null); setWriting(false); setActive(null); setSel(null)
+    setPanel(null); setWriting(false); setActive(null); setSel(null); setAsk(null)
     engine.current?.clearSelection()
   }, [keepDraft])
-  useBackCloses(!!(panel || active || sel), closeAll)
+  useBackCloses(!!(panel || active || sel || ask), closeAll)
 
   /* ---------- kaldığın yer ---------- */
   // Infinity: kitap daha açılmadı. Açılış ne kadar sürerse sürsün, ilk yer bildirimi okuma sayılmaz.
-  // hush süresince gelen yerler sayfa düzeninden kaynaklanır; kullanıcı kendisi ilerlediyse (moved) yine kaydedilir.
-  const hush = (ms = 700) => { if (quiet.current !== Infinity) quiet.current = Math.max(quiet.current, performance.now() + ms) }
-  const moved = useCallback(() => { free.current = performance.now() + 1500 }, [])
+  // Yalnızca kullanıcı ilerlediğinde ya da kitap sesli okunurken yer kaydedilir. Açılış, geç yüklenen
+  // yazı tipi, ayar ve pencere değişikliği de yer bildirir ama okuma sayılmaz.
+  const moved = useCallback(() => { free.current = performance.now() + 5000 }, [])
   const save = useCallback(async () => {
     clearTimeout(pending.current)
     pending.current = 0
     if (!latest.current) return
-    await kept(db.savePlace(id, latest.current))
+    const p = await kept(db.savePlace(id, latest.current, shown.current?.seen))
+    if (p) shown.current = p
     sync.syncSoon()
   }, [id, kept])
   const flush = useCallback(async () => { if (pending.current) await save() }, [save])
 
   /** Bağlantı, arama, içindekiler ya da kaydırıcıyla atlanırsa önceki yere dönülebilir. */
   const origin = useRef<{ from: Location; timer: number } | null>(null)
+  /** Kullanıcı okumayı sürdürüyor: dönülecek yer artık geçerli değil. */
+  const reading = useCallback(() => { moved(); clearTimeout(origin.current?.timer); origin.current = null }, [moved])
   const jumping = useCallback(() => {
     moved()
     const from = origin.current?.from ?? latest.current
     clearTimeout(origin.current?.timer)
     if (!from) return
     origin.current = { from, timer: window.setTimeout(() => {
-      origin.current = null
       const to = latest.current
       if (engine.current && to && Math.abs(to.fraction - from.fraction) > .003)
-        notify(`%${Math.round(to.fraction * 100)} noktasındasın`, 'Geri dön', () => { moved(); engine.current?.goTo(from.loc) })
+        notify(`%${Math.round(to.fraction * 100)} noktasındasın`, 'Geri dön', () => { reading(); engine.current?.goTo(from.loc) })
     }, 900) }
-  }, [moved])
+  }, [moved, reading])
 
   /** Diğer cihazın yerine gider. chosen: kullanıcı seçti; buradaki yer de görülmüş sayılır ve bir daha sorulmaz. */
   const accept = useCallback(async (r: RemotePosition, chosen = false) => {
     clearTimeout(pending.current)
     pending.current = free.current = 0
-    hush(1200)
-    await kept(chosen ? db.savePlace(id, r, r.seen) : db.takePlace(id, r))
+    const p = await kept(chosen ? db.savePlace(id, r, union(shown.current?.seen, r.seen)) : db.takePlace(id, r))
+    if (p) shown.current = p
     if (chosen) sync.syncSoon(500)
     await engine.current?.goTo(r.loc)
   }, [id, kept])
@@ -113,19 +124,22 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
   const checkRemote = useCallback(async () => {
     if (!engine.current || (speaker.current && speaker.current.state !== 'kapali')) return
     await flush()
-    const mine = await db.getPosition(id), d = settle(mine, await sync.remotePositions(id), db.me)
+    const mine = shown.current, d = settle(mine, await sync.remotePositions(id), db.me)
+    if (d.seen && mine) { shown.current = { ...mine, seen: d.seen }; await kept(db.putPosition(shown.current)) }
     if (!d.take) return setAsk(d.ask ?? null)
     const r = d.take, back = latest.current?.loc
     setAsk(null)
     await accept(r)
     if (Math.abs((mine?.fraction ?? 0) - r.fraction) > .003) notify(`${r.device} cihazında kaldığın yere geçildi`, back ? 'Geri dön' : undefined, () => { moved(); engine.current?.goTo(back!) })
-  }, [id, accept, flush, moved])
+  }, [id, accept, flush, moved, kept])
 
   /* ---------- açılış ---------- */
   useEffect(() => {
     let alive = true, mineEngine: Engine | null = null
     sync.setOpenBook(id)
-    quiet.current = Infinity
+    free.current = 0
+    shown.current = undefined
+    let file: Blob | undefined
     ;(async () => {
       const b = await db.getBook(id)
       if (!alive) return
@@ -136,15 +150,17 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
       let blob = await db.getFile(id)
       if (!blob) { if (alive) setMessage('Kitap indiriliyor…'); await sync.download(b); blob = await db.getFile(id) }
       if (!alive) return
+      file = blob
       const e = await openEngine(host.current!, fileFor(b, blob!), {
         onLocation(l) {
           latest.current = l
           setHere(l)
-          const now = performance.now()
-          if (quiet.current === Infinity || now < quiet.current && now > free.current) { baseline.current = l.fraction; return }
+          const aloud = speaker.current && speaker.current.state !== 'kapali' && speaker.current.state !== 'durdu'
+          if (!aloud && performance.now() > free.current) { baseline.current = l.fraction; return }
           if (Math.abs(l.fraction - baseline.current) < 1e-6) return
           baseline.current = l.fraction
-          db.notePlace(id, l)
+          if (!aloud) moved() // kaydırma sürerken süre uzar
+          db.notePlace(id, l, shown.current?.seen)
           clearTimeout(pending.current)
           pending.current = window.setTimeout(save, 600)
         },
@@ -155,10 +171,10 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
           unbox()
           // Çubuklar açıkken altlarında okunmamış satır kalabilir: ilk dokunuş yalnızca onları kapatır.
           if (zone === 'orta' || live.current.covered) setChrome(c => !c)
-          else { setChrome(false); moved(); zone === 'sag' ? engine.current?.next() : engine.current?.prev() }
+          else { setChrome(false); reading(); zone === 'sag' ? engine.current?.next() : engine.current?.prev() }
         },
         onKey: k => key.current(k),
-        onInput: moved,
+        onInput: reading,
         onJump: jumping,
         onLink(url) {
           let host = url
@@ -171,11 +187,9 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
       const mine = await db.getPosition(id), m = await db.marksOf(id), d = settle(mine, await sync.remotePositions(id), db.me), r = d.take
       e.setMarks(m)
       setMarks(m)
-      if (r) await db.takePlace(id, r)
+      shown.current = r ? await db.takePlace(id, r) : mine
       await e.start((r ?? mine)?.loc ?? null)
       if (!alive) return
-      quiet.current = 0
-      hush(600)
       setReady(true)
       if (e.kind === 'pdf' && document.activeElement === document.body) (host.current?.querySelector('.pdf') as HTMLElement | null)?.focus({ preventScroll: true })
       if (d.ask) setAsk(d.ask)
@@ -189,12 +203,24 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
     const offDb = db.onChange(async () => {
       const m = await db.marksOf(id), b = await db.getBook(id)
       if (!alive) return
-      if (b?.deleted) { draft.current = null; notify('Bu kitap diğer cihazında silindi', undefined, undefined, 7000); goHome(); return }
+      if (b?.deleted) {
+        const d = draft.current
+        if (d && file && d.text.trim() !== d.was) {
+          d.was = d.text.trim()
+          await kept(db.rescue(id, file, d.id, d.was))
+          notify('Bu kitap diğer cihazında silinmişti. Yazdığın not kaybolmasın diye geri getirildi.', undefined, undefined, 12000)
+          sync.syncSoon()
+          return
+        }
+        notify('Bu kitap diğer cihazında silindi', undefined, undefined, 7000)
+        goHome()
+        return
+      }
       setMarks(m); engine.current?.setMarks(m)
     })
     // Kaydırma çubuğu, tekerlek ve parmakla kaydırma da kullanıcının kendi hareketidir.
     const area = host.current!, inputs = ['wheel', 'touchmove', 'pointerdown'] as const
-    inputs.forEach(n => area.addEventListener(n, moved, { passive: true }))
+    inputs.forEach(n => area.addEventListener(n, reading, { passive: true }))
     const offSync = sync.subscribe(() => { if (engine.current === mineEngine && mineEngine) checkRemote() })
     const hide = () => { if (document.visibilityState === 'hidden') { flush(); const d = draft.current; if (d && d.text.trim() !== d.was) { const text = d.text.trim(); db.editMark(d.id, { note: text }, d.was).catch(() => {}); d.was = text } } }
     document.addEventListener('visibilitychange', hide)
@@ -203,7 +229,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
       alive = false
       flush()
       keepDraft()
-      inputs.forEach(n => area.removeEventListener(n, moved))
+      inputs.forEach(n => area.removeEventListener(n, reading))
       sync.setOpenBook(null)
       offDb(); offSync()
       document.removeEventListener('visibilitychange', hide)
@@ -215,10 +241,15 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
       document.title = 'Kitaplarım'
       sync.syncSoon(300)
     }
-  }, [id, save, flush, checkRemote, keepDraft, moved, jumping])
+  }, [id, save, flush, checkRemote, keepDraft, moved, jumping, reading])
 
-  useEffect(() => { free.current = 0; hush(); engine.current?.apply(settings) }, [settings.theme, settings.font, settings.size, settings.line, settings.flow, settings.zoom])
-  useEffect(() => { const ro = new ResizeObserver(() => { if (quiet.current !== Infinity) hush() }); ro.observe(host.current!); return () => ro.disconnect() }, [])
+  useEffect(() => { free.current = 0; engine.current?.apply(settings) }, [settings.theme, settings.font, settings.size, settings.line, settings.flow, settings.zoom])
+  useEffect(() => {
+    let w = host.current!.clientWidth
+    const ro = new ResizeObserver(([e]) => { if (Math.abs(e.contentRect.width - w) > 1) { w = e.contentRect.width; free.current = 0 } })
+    ro.observe(host.current!)
+    return () => ro.disconnect()
+  }, [])
 
   /* ---------- işaretler ---------- */
   const editMark = async (m: Mark, patch: Parameters<typeof db.editMark>[1], was?: string) => { await kept(db.editMark(m.id, patch, was)); sync.syncSoon() }
@@ -296,10 +327,11 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
   key.current = e => {
     moved()
     const t = e.target as HTMLElement
+    if (e.key === 'Escape' && t?.closest?.('.isaret,.uzak')) { e.preventDefault(); return closeAll() }
     if (e.ctrlKey || e.metaKey || e.altKey || t?.closest?.('input,textarea,select,[role=dialog]')) return
     const s = speaker.current
     if (e.key === ' ' && t?.closest?.('button,a')) return
-    const turn = (n: 1 | -1) => { unbox(); if (live.current.covered) setChrome(false); n > 0 ? engine.current?.next() : engine.current?.prev() }
+    const turn = (n: 1 | -1) => { unbox(); if (live.current.covered) return setChrome(false); reading(); n > 0 ? engine.current?.next() : engine.current?.prev() }
     const scrolls = engine.current?.kind === 'pdf' || settings.flow === 'kaydir'
     if (e.key === 'ArrowRight' || e.key === 'PageDown') turn(1)
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp') turn(-1)
@@ -307,7 +339,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
     else if (e.key === 'Home' || e.key === 'End') { jumping(); engine.current?.goToFraction(e.key === 'Home' ? 0 : 1) }
     else if (e.key === ' ') { if (s && s.state !== 'kapali') s.state === 'durdu' ? s.resume() : s.pause(); else turn(e.shiftKey ? -1 : 1) }
     else if (e.key === 'Enter' && !wide && !t?.closest?.('button,a')) setChrome(c => !c)
-    else if (e.key === 'Escape') { if (panel || active || sel) closeAll(); else if (!wide) setChrome(c => !c) }
+    else if (e.key === 'Escape') { if (panel || active || sel || ask) closeAll(); else if (!wide) setChrome(c => !c) }
     else return
     e.preventDefault()
   }
@@ -321,7 +353,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
   const openNotes = () => roomy ? update({ notesOpen: !settings.notesOpen }) : setPanel(panel === 'notlar' ? null : 'notlar')
   const toggle = (p: Panel) => setPanel(panel === p ? null : p)
   const speaking = speak !== 'kapali'
-  const notes = <Notes marks={marks} onGo={m => go(m.loc)} onSave={(m, note, was) => editMark(m, { note }, was)} onDelete={dropMark} onExport={() => book && shareNotes(book, marks)} />
+  const notes = <Notes marks={marks} onGo={m => go(m.loc)} onDraft={drafting} onKeep={keepDraft} onDelete={dropMark} onExport={() => book && shareNotes(book, marks)} />
   const percent = `%${Math.round((here?.fraction ?? 0) * 100)}`
   const tools = <>
     {!wide && <button type="button" disabled={!ready} onClick={() => toggle('icindekiler')}><Icon name="toc" />İçindekiler</button>}
@@ -354,20 +386,20 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
         <button type="button" onClick={() => toggle('ses')}>Hız {settings.rate.toLocaleString('tr-TR')}×</button>
         <button type="button" className="icon" aria-label="Dinlemeyi kapat" onClick={() => speaker.current?.stop()}><Icon name="close" /></button>
       </div>}
-      {ask && !writing ? <section className="sheet uzak" role="dialog" tabIndex={-1} ref={el => { if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true }) }} aria-label="Diğer cihazdaki yer"><h2>{ask.device} cihazında {ask.fraction > (here?.fraction ?? 0) ? 'daha ileridesin' : 'başka bir yerdesin'}</h2>
+      {ask && !writing ? <section className="sheet uzak" role="dialog" tabIndex={-1} ref={askBox} aria-label="Diğer cihazdaki yer"><h2>{ask.device} cihazında {ask.fraction > (here?.fraction ?? 0) ? 'daha ileridesin' : 'başka bir yerdesin'}</h2>
         <p>{ago(ask.at).replace(/^./, c => c.toLocaleUpperCase('tr'))} %{Math.round(ask.fraction * 100)} noktasında{ask.label && ` (${ask.label})`} kaldın. Burada {percent} açık.</p>
-        <div className="ikili"><button type="button" className="cerceve" onClick={async () => { const r = ask, m = await db.getPosition(id); setAsk(null); if (m) await kept(db.savePlace(id, m, r.seen)); sync.syncSoon(500) }}>Burada kal</button>
+        <div className="ikili"><button type="button" className="cerceve" onClick={async () => { const r = ask, p = latest.current; setAsk(null); if (p) { const s = await kept(db.savePlace(id, p, union(shown.current?.seen, r.seen))); if (s) shown.current = s } sync.syncSoon(500) }}>Burada kal</button>
           <button type="button" className="dolu" onClick={() => { const r = ask; setAsk(null); accept(r, true) }}>%{Math.round(ask.fraction * 100)} noktasına git</button></div></section>
       : (sel || active) ? <MarkSheet key={active?.id ?? 'secim'} mark={active} writing={writing}
           onColor={async c => { if (active) { setActive({ ...active, color: c }); await editMark(active, { color: c }) } else await makeMark(c) }}
           onNote={async () => { const m = active ?? await makeMark('altin'); if (m) { setActive(m); setWriting(true) } }}
-          onDraft={text => { if (active) draft.current = { id: active.id, was: draft.current?.was ?? active.note, text } }}
+          onDraft={text => active && drafting(active, text)}
           onSaveNote={() => { keepDraft(); setActive(null); setWriting(false) }}
           onListen={() => listen((active ?? sel)!.loc)} onCopy={() => copy((active ?? sel)!.text)} onDelete={() => active && dropMark(active)}
           onClose={() => { keepDraft(); setActive(null); setWriting(false); setSel(null); engine.current?.clearSelection() }} />
       : panel === 'icindekiler' && !wide ? <Sheet title="İçindekiler" className="uzun" onClose={() => setPanel(null)}><Toc items={toc} current={currentToc} onGo={go} /></Sheet>
       : panel === 'notlar' && !roomy ? <Sheet title="Notlar" className="uzun" onClose={() => setPanel(null)}>{notes}</Sheet>
-      : panel === 'ara' && engine.current ? <Search engine={engine.current} memo={found} onGo={loc => { boxes.current = true; if (!wide) setPanel(null); goTo(loc) }} onClose={() => { boxes.current = true; unbox(); setPanel(null) }} />
+      : panel === 'ara' && engine.current ? <Search engine={engine.current} memo={found} onGo={loc => { boxes.current = true; if (!wide) setPanel(null); jumping(); engine.current?.showHit(loc) }} onClose={() => { boxes.current = true; unbox(); setPanel(null) }} />
       : panel === 'yazi' ? <StyleSheet pdf={engine.current?.kind === 'pdf'} settings={settings} update={update} onClose={() => setPanel(null)} />
       : panel === 'ses' && speaking ? <VoiceSheet settings={settings} update={update} voices={voices} timer={timer} setTimer={setTimer} onClose={() => setPanel(null)} />
       : null}

@@ -62,6 +62,11 @@ export async function bars(page: Page) {
   await page.keyboard.press('Enter')
   await expect(page.locator('.okuma.acik')).toHaveCount(1)
 }
+/** Bir sayfa ilerler; çubuklar açıksa ilk tuş yalnızca onları kapatır. */
+export async function turn(page: Page) {
+  if (await page.locator('.okuma.acik').count()) { await page.keyboard.press('ArrowRight'); await expect(page.locator('.okuma.acik')).toHaveCount(0) }
+  await page.keyboard.press('ArrowRight')
+}
 export const bookFrame = (page: Page): Frame => page.frames().filter(f => f !== page.mainFrame()).at(-1)!
 export const pos = async (page: Page) => page.evaluate(() => new Promise<any>(ok => {
   const r = indexedDB.open('kitaplarim')

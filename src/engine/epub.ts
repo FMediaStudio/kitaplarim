@@ -57,6 +57,7 @@ export async function openEpub(host: HTMLElement, file: File, ev: EngineEvents, 
   let shown = new Map<string, string>()
   let last: any = null
   let selecting = false
+  let hit: { value: string } | null = null
   let lang = detectLang('', plain(book.metadata?.language) || tagged)
 
   const toc: TocItem[] = []
@@ -110,14 +111,14 @@ export async function openEpub(host: HTMLElement, file: File, ev: EngineEvents, 
       if (moved > 10) return
       const sel = doc.getSelection()
       if (sel && !sel.isCollapsed) return
-      const hit = marks.find(m => {
+      const touched = marks.find(m => {
         if (m.kind !== 'line' || !shown.has(m.loc)) return false
         try {
           const r: Range = view.resolveCFI(m.loc).anchor(doc)
           return Array.from(r.getClientRects()).some(b => b.left <= e.x && b.right >= e.x && b.top <= e.y && b.bottom >= e.y)
         } catch { return false }
       })
-      if (hit) return ev.onMark(hit.loc)
+      if (touched) return ev.onMark(touched.loc)
       if (hadSelection) return
       const box = host.getBoundingClientRect()
       const x = e.x + (doc.defaultView!.frameElement as HTMLElement).getBoundingClientRect().left - box.left
@@ -197,7 +198,12 @@ export async function openEpub(host: HTMLElement, file: File, ev: EngineEvents, 
         for (const s of r.subitems ?? []) yield { loc: s.cfi, ...s.excerpt, label: plain(r.label) }
       }
     },
-    clearSearch: () => view.clearSearch(),
+    async showHit(loc) {
+      await view.goTo(loc)
+      hit = { value: `foliate-search:${loc}` }
+      await view.addAnnotation(hit)
+    },
+    clearSearch() { view.clearSearch(); if (hit) view.deleteAnnotation(hit); hit = null },
     async sentences(fromLoc) {
       const c = contents()
       if (!c) return { list: [], from: 0 }

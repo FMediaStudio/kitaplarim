@@ -183,7 +183,7 @@ export async function download(b: Book, sha?: string) {
   if (!cfg) throw new SyncError('Bu kitabın dosyası bu cihazda yok. Eşitlemeyi aç veya kitabı yeniden ekle.')
   sha ??= (await list(cfg, 'kitaplar')).get(filePath(b))
   const res = sha && await call(cfg, `/contents/kitaplar/${filePath(b)}`, {}, 'application/vnd.github.raw+json', b.size)
-  if (!res || res.status === 404) throw new SyncError('Kitabın dosyası depoda yok. Eklediğin cihazda uygulamayı açıp eşitlenmesini bekle.')
+  if (!res || res.status === 404) throw new SyncError('Kitabın dosyası depoda yok. Eklediğin cihazda uygulamayı açıp eşitlenmesini bekle ya da kitabı yeniden ekle.')
   if (!res.ok) throw fail(res, 'Kitap indirilemedi')
   const file = await res.blob()
   if (await gitSha(file) !== sha) throw new SyncError('Kitap eksik indi. Bağlantını kontrol edip yeniden dene.')

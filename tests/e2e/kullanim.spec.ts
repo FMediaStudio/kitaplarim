@@ -58,6 +58,7 @@ test('atlayınca önceki yere dönülür', async ({ page }) => {
 test('arama ve not alanı hazır açılır, arama sonuçları kaybolmaz', async ({ page }) => {
   await add(page, 'a.epub', epub(), /Issız Ağaç/)
   await open(page, /Issız Ağaç/)
+  const ilk = await page.getByLabel('Kitaptaki yer').getAttribute('aria-valuetext')
   await tool(page, 'Ara').click()
   await page.waitForTimeout(100)
   await page.keyboard.type('köpek')
@@ -72,12 +73,24 @@ test('arama ve not alanı hazır açılır, arama sonuçları kaybolmaz', async 
     await expect(page.getByLabel('Aranacak metin')).toHaveValue('köpek')
     await expect(page.locator('.sonuclar li')).toHaveCount(n)
   }
+  // Birkaç sonuç gezilse de ilk okunan yere dönülür.
+  await page.locator('.sonuclar button').nth(n - 1).click()
+  await page.waitForTimeout(1000)
+  if (phone(page)) await expect(toast(page)).toContainText('Geri dön')
+  await tool(page, 'Geri dön').click()
+  await expect(page.getByLabel('Kitaptaki yer')).toHaveAttribute('aria-valuetext', ilk!)
+  if (phone(page)) { await bars(page); await tool(page, 'Ara').click() }
   await tool(page, 'Kapat').click()
   await select(page)
   await page.getByRole('button', { name: /^Not ekle$/ }).first().click()
   await page.waitForTimeout(100)
   await page.keyboard.type('hemen yazdım')
   await expect(page.getByRole('textbox', { name: 'Notun' })).toHaveValue('hemen yazdım')
+  await page.keyboard.press('Escape')
+  await select(page)
+  await page.getByRole('button', { name: 'Mavi ile çiz' }).focus()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
 test('klavye: Escape paneli kapatır, çubuklar geri gelir, kaydırma tuşları çalışır', async ({ page }) => {

@@ -124,7 +124,7 @@ ul.kapak .cizgi{margin:6px 0 0}ul.kapak li>.icon{position:absolute;right:-10px;b
 .uzak .cerceve{border-color:currentColor;color:inherit}.uzak .dolu{background:var(--altin);color:#192536}
 .uzak button{padding:0 8px}
 .araform{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.araform .dolu{min-height:48px}
-.sonuclar{overflow:auto}.sonuclar button{width:100%;text-align:left;padding:12px 4px;border-radius:0;border-bottom:1px solid var(--iz)}.sonuclar b{background:var(--iz)}.sonuclar .soluk{display:block;font-size:14px}
+.sonuclar{overflow:auto}.sonuclar button{width:100%;text-align:left;padding:12px 4px;border-radius:0;border-bottom:1px solid var(--iz)}.sonuclar [aria-current]{background:var(--zemin)}.sonuclar b{background:var(--iz)}.sonuclar .soluk{display:block;font-size:14px}
 .kaydir{display:flex;align-items:center;gap:12px;font-weight:600}.kaydir .buyuk{font-size:28px}
 legend{padding:0;margin-bottom:6px;color:var(--soluk);font-size:15px}
 .bolmeli{display:flex;gap:8px}.bolmeli button{flex:1;padding:0 4px;border:1px solid var(--kenar);font-size:15px}
