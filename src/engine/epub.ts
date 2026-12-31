@@ -142,6 +142,18 @@ export async function openEpub(host: HTMLElement, file: File, ev: EngineEvents, 
     ev.onTap(settings.flow === 'kaydir' ? 'orta' : zone < .25 ? 'sol' : zone > .75 ? 'sag' : 'orta')
   }
   view.addEventListener('click', margin)
+  // Chrome, kitabın kenarındaki birkaç piksele parmakla dokunulunca olayı sayfanın köküne gönderir ve tıklama üretmez.
+  const root = document.documentElement
+  let edge: { x: number; y: number; t: number } | null = null
+  const edgeDown = (e: PointerEvent) => { edge = e.target === root && e.isPrimary ? { x: e.clientX, y: e.clientY, t: e.timeStamp } : null }
+  const edgeUp = (e: PointerEvent) => {
+    const d = edge
+    edge = null
+    if (!d || e.target !== root || e.timeStamp - d.t > 500 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10) return
+    if (document.elementFromPoint(e.clientX, e.clientY) === view) margin(e)
+  }
+  addEventListener('pointerdown', edgeDown)
+  addEventListener('pointerup', edgeUp)
   view.addEventListener('link', () => ev.onJump())
   view.addEventListener('external-link', (e: any) => {
     e.preventDefault()
@@ -237,7 +249,7 @@ export async function openEpub(host: HTMLElement, file: File, ev: EngineEvents, 
       if (inView(r)) renderer.keepAnchor?.(r)
       else renderer.scrollToAnchor(r)
     },
-    destroy() { try { view.close() } catch { /* açılırken kapatılmış olabilir */ } view.remove(); book.destroy?.() },
+    destroy() { removeEventListener('pointerdown', edgeDown); removeEventListener('pointerup', edgeUp); try { view.close() } catch { /* açılırken kapatılmış olabilir */ } view.remove(); book.destroy?.() },
   }
   engine.apply(settings)
   return engine

@@ -186,3 +186,24 @@ test('arama bitmeden açılan sonuç, aramaya dönünce yine görünür', async 
   await expect(page.locator('.sonuclar ~ *, .araform ~ [role=status]').first()).not.toContainText('Aranıyor', { timeout: 20_000 })
   await expect(row).toBeInViewport()
 })
+
+test.describe('parmakla', () => {
+  test.use({ viewport: { width: 394, height: 702 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3.25 })
+  test('kenarda dokunmaya yanıt vermeyen şerit yoktur', async ({ page }) => {
+    await add(page, 'a.epub', epub(), /Issız Ağaç/)
+    await open(page, /Issız Ağaç/)
+    await page.touchscreen.tap(197, 350)
+    await expect(page.locator('.okuma.acik')).toHaveCount(0)
+    const at = async () => +await page.getByLabel('Kitaptaki yer').inputValue()
+    const sag = [380, 383, 385, 386, 387, 388, 390, 392], sol = [1, 3, 5, 6, 7, 8, 9, 14]
+    const adim: number[] = []
+    for (const x of [...sag, ...sol]) {
+      const a = await at()
+      await page.touchscreen.tap(x, 350)
+      await page.waitForTimeout(500)
+      adim.push(Math.round((await at() - a) / 20))
+    }
+    // Her dokunuş tam bir sayfa çevirir: ne eksik ne iki kez.
+    expect(adim).toEqual([...sag.map(() => 1), ...sol.map(() => -1)])
+  })
+})
