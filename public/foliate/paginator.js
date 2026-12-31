@@ -442,7 +442,7 @@ export class Paginator extends HTMLElement {
     #margin = 0
     #index = -1
     #anchor = 0 // anchor view to a fraction (0-1), Range, or Element
-    #justAnchored = false
+    #justAnchored = null // Kitaplarım: yerleştirilen kaydırma konumu
     #locked = false // while true, prevent any further navigation
     #styles
     #styleMap = new WeakMap()
@@ -562,8 +562,10 @@ export class Paginator extends HTMLElement {
         this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
         this.#container.addEventListener('scroll', debounce(() => {
             if (this.scrolled) {
-                if (this.#justAnchored) this.#justAnchored = false
-                else this.#afterScroll('scroll')
+                // Kitaplarım: yalnızca yerleştirmenin kendi olayı atlanır; kullanıcı o arada kaydırdıysa atlanmaz.
+                const placed = this.#justAnchored
+                this.#justAnchored = null
+                if (placed === null || Math.abs(this.#container[this.scrollProp] - placed) > 2) this.#afterScroll('scroll')
             }
         }, 250))
 
@@ -921,6 +923,8 @@ export class Paginator extends HTMLElement {
     async scrollToAnchor(anchor, select) {
         return this.#scrollToAnchor(anchor, select ? 'selection' : 'navigation')
     }
+    // Kitaplarım: yerleşim değişince görünür kalacak yer (seslendirilen cümle)
+    keepAnchor(anchor) { this.#anchor = anchor }
     async #scrollToAnchor(anchor, reason = 'anchor') {
         this.#anchor = anchor
         const rects = uncollapse(anchor)?.getClientRects?.()
@@ -960,7 +964,7 @@ export class Paginator extends HTMLElement {
         // don't set new anchor if relocation was to scroll to anchor
         if (reason !== 'selection' && reason !== 'navigation' && reason !== 'anchor')
             this.#anchor = range
-        else this.#justAnchored = true
+        else this.#justAnchored = this.#container[this.scrollProp]
 
         const index = this.#index
         const detail = { reason, range, index }

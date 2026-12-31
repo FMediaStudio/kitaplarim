@@ -28,8 +28,8 @@ export interface Engine {
   shows(loc: string): boolean
   /** Kaydırarak okurken birkaç satır ilerler. */
   nudge(n: 1 | -1): void
-  next(): void
-  prev(): void
+  next(): void | Promise<void>
+  prev(): void | Promise<void>
   apply(s: Settings): void
   setMarks(m: Mark[]): void
   clearSelection(): void

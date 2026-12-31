@@ -141,3 +141,18 @@ test('kapaksız kitap kapak görünümünde bir kez aranır', async ({ page }) =
   await expect(page.locator('span.kapak span')).toHaveText('Kapaksız')
   expect(await page.evaluate(() => new Promise(ok => { const r = indexedDB.open('kitaplarim'); r.onsuccess = () => { const q = r.result.transaction('covers').objectStore('covers').getAll(); q.onsuccess = () => ok(q.result.map((b: Blob) => b.size)) } }))).toEqual([0])
 })
+
+test('pencere kapanır kapanmaz başka sayfaya geçilirse geri dönülmez', async ({ page }) => {
+  await page.goto('/'); await add(page, 'a.epub', epub(), /Issız Ağaç/)
+  for (const bekle of [0, 1, 3, 8]) {
+    await page.goto('/#/'); await open(page, /Issız Ağaç/); await select(page)
+    await page.getByRole('button', { name: 'Mavi ile çiz' }).evaluate(async (b: HTMLElement, ms) => {
+      b.click()
+      await new Promise(r => setTimeout(r, ms))
+      location.hash = '#/esitleme'
+    }, bekle)
+    await page.waitForTimeout(700)
+    expect(await page.evaluate(() => location.hash)).toBe('#/esitleme')
+    await expect(page.getByRole('heading', { name: /Eşitleme/ }).first()).toBeVisible()
+  }
+})

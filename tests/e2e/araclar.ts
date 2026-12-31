@@ -14,7 +14,7 @@ export function epub({ title = 'Issız Ağaç', chapters = 5, paras = 30, extra 
     'nav.xhtml': x(`<nav epub:type="toc"><ol>${n.map(i => `<li><a href="b${i}.xhtml">Bölüm ${i}</a></li>`).join('')}</ol></nav>`),
     ...files,
   }
-  for (const i of n) f[`b${i}.xhtml`] = x(`${i === 1 ? extra : ''}<h2>Bölüm ${i}</h2>${Array.from({ length: paras }, (_, k) => `<p>${para(i, k + 1)}</p>`).join('')}`)
+  for (const i of n) f[`b${i}.xhtml`] ??= x(`${i === 1 ? extra : ''}<h2>Bölüm ${i}</h2>${Array.from({ length: paras }, (_, k) => `<p>${para(i, k + 1)}</p>`).join('')}`)
   return Buffer.from(zipSync(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, strToU8(v)]))))
 }
 

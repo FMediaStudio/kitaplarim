@@ -102,3 +102,25 @@ test('depodaki yabancı dosya adı ve değiştirilmiş kitap reddedilir', async 
   await open(p, /Issız Ağaç/)
   await c.close()
 })
+
+test('gizli şablon, noscript ve kök öğe hileleri de komut çalıştıramaz, dışarı çıkamaz', async ({ page }) => {
+  const d = await dinle(), kok = new URL(page.url()).origin
+  await page.route('**/kardes.js', r => r.fulfill({ contentType: 'text/javascript', body: 'parent.document.title="ele geçti"' }))
+  const yuk = `<script src="${kok}/kardes.js"></script><link rel="prerender" href="${d.url}/iz"><img src=x onerror="parent.document.title='ele geçti'">`
+  const hileler = [`<template shadowrootmode="open">${yuk}</template>`, `<noscript><!--</noscript>${yuk}--></noscript>`]
+  const html = (x: string) => `<html><head><title>x</title></head><body><p>metin<br>bozuk</p><div>${x}</div></body></html>`
+  const dene = async (ad: string, dosya: string, buf: Buffer) => {
+    await page.goto('/#/')
+    await add(page, dosya, buf, new RegExp(ad))
+    await page.getByRole('link', { name: new RegExp(ad) }).click()
+    await page.waitForTimeout(1500)
+    expect(await page.title(), ad).not.toContain('ele geçti')
+  }
+  for (const [i, h] of hileler.entries()) {
+    await dene(`Hile E${i}`, `e${i}.epub`, epub({ title: `Hile E${i}`, files: { 'b1.xhtml': html(h) } }))
+    await dene(`Hile M${i}`, `m${i}.mobi`, mobi(`Hile M${i}`, h))
+  }
+  await dene('Hile Kök', 'k.epub', epub({ title: 'Hile Kök', files: { 'b1.xhtml': `<script xmlns="http://www.w3.org/1999/xhtml" src="${kok}/kardes.js"></script>` } }))
+  d.kapat()
+  expect(d.gelen).toEqual([])
+})

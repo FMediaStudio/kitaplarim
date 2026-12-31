@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test'
-import { add, bookFrame, connect, epub, FakeGitHub, fakeVoice, open, pos, select, turn } from './araclar'
+import { add, bookFrame, connect, epub, FakeGitHub, fakeVoice, open, pdf, pos, select, turn } from './araclar'
 
 const phone = (p: Page) => p.viewportSize()!.width < 1000
 const tool = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
@@ -64,6 +64,9 @@ for (const [ad, saat] of [['saatler doğru', 0], ['bir cihazın saati bir gün i
     await b.goBack()
     await expect(b.getByRole('dialog', { name: 'Diğer cihazdaki yer' })).toHaveCount(0)
     await expect(b.getByTestId('metin')).toBeVisible()
+    await b.evaluate(() => dispatchEvent(new Event('online')))
+    await b.waitForTimeout(1500)
+    await expect(b.getByRole('dialog', { name: 'Diğer cihazdaki yer' })).toHaveCount(0)
     await home(b); await open(b, /Issız Ağaç/)
     await b.getByRole('dialog', { name: 'Diğer cihazdaki yer' }).getByRole('button', { name: /noktasına git/ }).click()
     await expect.poll(async () => (await pos(b)).label).toBe('Bölüm 5')
@@ -275,4 +278,31 @@ test('geç yüklenen yazı tipi ve pencere değişikliği okuma sayılmaz', asyn
   await page.setViewportSize({ width: v.width - 60, height: v.height - 80 }); await page.waitForTimeout(1200)
   await page.setViewportSize(v); await page.waitForTimeout(1200)
   expect(await pos(page)).toEqual(ilk)
+})
+
+test('Kaydır görünümünde ilk kaydırma da kaydedilir', async ({ page }) => {
+  await page.goto('/'); await add(page, 'a.epub', epub(), /Issız Ağaç/)
+  await open(page, /Issız Ağaç/)
+  await tool(page, 'Yazı').click()
+  await tool(page, 'Kaydır').click()
+  await page.waitForTimeout(500)
+  await home(page); await open(page, /Issız Ağaç/); await page.waitForTimeout(800)
+  const v = page.viewportSize()!
+  await page.mouse.move(v.width / 2, v.height / 2)
+  for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 60); await page.waitForTimeout(40) }
+  await page.waitForTimeout(1200)
+  expect((await pos(page))?.fraction).toBeGreaterThan(0)
+  const at = await page.getByLabel('Kitaptaki yer').inputValue()
+  await home(page); await open(page, /Issız Ağaç/); await page.waitForTimeout(600)
+  expect(Math.abs(+await page.getByLabel('Kitaptaki yer').inputValue() - +at)).toBeLessThan(15)
+})
+
+test('kaydırma çubuğu basılı beklense de varılan yer kaydedilir', async ({ page }) => {
+  await page.goto('/'); await add(page, 'd.pdf', await pdf(), /Deneme PDF/)
+  await page.getByRole('link', { name: /Deneme PDF/ }).click(); await page.waitForTimeout(1500)
+  await page.locator('.pdf').evaluate(e => e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+  await page.waitForTimeout(6000)
+  await page.locator('.pdf').evaluate(e => { e.scrollTop = e.scrollHeight * .5 })
+  await page.waitForTimeout(1200)
+  expect((await pos(page))?.fraction).toBeGreaterThan(.3)
 })

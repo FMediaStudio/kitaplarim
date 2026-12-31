@@ -16,3 +16,10 @@ it('komut çalıştırabilecek ve dışarı çıkabilecek her şeyi söker, metn
   expect(d.querySelector('link')?.getAttribute('rel')).toBe('stylesheet')
   expect(d.querySelector('#f')).not.toBeNull()
 })
+
+it('gizli içerik ve dışarı açılan adresler de sökülür', () => {
+  const d = new DOMParser().parseFromString('<body><template><script>x</script></template><noscript><!--</noscript><img src=q>--></noscript><svg><a xlink:href="blob:http://x/1">a</a></svg><a href="data:text/html,x">b</a><a href="https://e.com">c</a>', 'text/html')
+  sanitize(d)
+  expect(d.body.innerHTML).not.toMatch(/template|noscript|<!--|blob:|data:/)
+  expect(d.querySelector('a[href="https://e.com"]')).not.toBeNull()
+})

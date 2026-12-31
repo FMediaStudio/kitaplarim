@@ -173,8 +173,8 @@ export async function openEpub(host: HTMLElement, file: File, ev: EngineEvents, 
       try { const { index, anchor } = view.resolveCFI(loc); return !!c && index === c.index && inView(anchor(c.doc)) } catch { return false }
     },
     nudge: n => { if (settings.flow === 'kaydir') n > 0 ? view.next(80) : view.prev(80) },
-    next: () => { view.next() },
-    prev: () => { view.prev() },
+    next: () => view.next(),
+    prev: () => view.prev(),
     apply(s) {
       settings = s
       renderer.setAttribute('flow', s.flow === 'kaydir' ? 'scrolled' : 'paginated')
@@ -234,7 +234,8 @@ export async function openEpub(host: HTMLElement, file: File, ev: EngineEvents, 
       c?.overlayer?.remove('ses')
       if (!r || !c?.overlayer || r.startContainer.ownerDocument !== c.doc) return
       c.overlayer.add('ses', r, spoken, { color: themes[settings.theme].spoken })
-      if (!inView(r)) renderer.scrollToAnchor(r)
+      if (inView(r)) renderer.keepAnchor?.(r)
+      else renderer.scrollToAnchor(r)
     },
     destroy() { try { view.close() } catch { /* açılırken kapatılmış olabilir */ } view.remove(); book.destroy?.() },
   }

@@ -75,9 +75,10 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
   const unbox = () => { if (boxes.current) { boxes.current = false; engine.current?.clearSearch() } }
   const closeAll = useCallback(() => {
     keepDraft()
-    setPanel(null); setWriting(false); setActive(null); setSel(null); setAsk(null)
+    setPanel(null); setWriting(false); setActive(null); setSel(null)
+    if (ask) { later.current = `${ask.by}:${ask.at}`; setAsk(null) }
     engine.current?.clearSelection()
-  }, [keepDraft])
+  }, [keepDraft, ask])
   useBackCloses(!!(panel || active || sel || ask), closeAll)
 
   /* ---------- kaldığın yer ---------- */
@@ -85,6 +86,12 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
   // Yalnızca kullanıcı ilerlediğinde ya da kitap sesli okunurken yer kaydedilir. Açılış, geç yüklenen
   // yazı tipi, ayar ve pencere değişikliği de yer bildirir ama okuma sayılmaz.
   const moved = useCallback(() => { free.current = performance.now() + 5000 }, [])
+  /** Yavaş açılan bölümlerde de varılan yer kaydedilsin diye gidiş bitene kadar beklenir. */
+  const heading = useCallback(async (go: void | Promise<void>) => {
+    if (!go) return
+    free.current = Infinity
+    try { await go } finally { if (free.current === Infinity) moved() }
+  }, [moved])
   const save = useCallback(async () => {
     clearTimeout(pending.current)
     pending.current = 0
@@ -96,6 +103,8 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
   const flush = useCallback(async () => { if (pending.current) await save() }, [save])
 
   /** Bağlantı, arama, içindekiler ya da kaydırıcıyla atlanırsa önceki yere dönülebilir. */
+  /** Kararı ertelenen yer; diğer cihaz ilerlemedikçe bu açılışta yeniden sorulmaz. */
+  const later = useRef('')
   const origin = useRef<{ from: Location; timer: number } | null>(null)
   /** Kullanıcı okumayı sürdürüyor: dönülecek yer artık geçerli değil. */
   const reading = useCallback(() => { moved(); clearTimeout(origin.current?.timer); origin.current = null }, [moved])
@@ -107,7 +116,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
     origin.current = { from, timer: window.setTimeout(() => {
       const to = latest.current
       if (engine.current && to && Math.abs(to.fraction - from.fraction) > .003)
-        notify(`%${Math.round(to.fraction * 100)} noktasındasın`, 'Geri dön', () => { reading(); engine.current?.goTo(from.loc) })
+        notify(`%${Math.round(to.fraction * 100)} noktasındasın`, 'Geri dön', () => { reading(); heading(engine.current?.goTo(from.loc)) })
     }, 900) }
   }, [moved, reading])
 
@@ -126,11 +135,11 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
     await flush()
     const mine = shown.current, d = settle(mine, await sync.remotePositions(id), db.me)
     if (d.seen && mine) { shown.current = { ...mine, seen: d.seen }; await kept(db.putPosition(shown.current)) }
-    if (!d.take) return setAsk(d.ask ?? null)
+    if (!d.take) return setAsk(d.ask && `${d.ask.by}:${d.ask.at}` !== later.current ? d.ask : null)
     const r = d.take, back = latest.current?.loc
     setAsk(null)
     await accept(r)
-    if (Math.abs((mine?.fraction ?? 0) - r.fraction) > .003) notify(`${r.device} cihazında kaldığın yere geçildi`, back ? 'Geri dön' : undefined, () => { moved(); engine.current?.goTo(back!) })
+    if (Math.abs((mine?.fraction ?? 0) - r.fraction) > .003) notify(`${r.device} cihazında kaldığın yere geçildi`, back ? 'Geri dön' : undefined, () => { moved(); heading(engine.current?.goTo(back!)) })
   }, [id, accept, flush, moved, kept])
 
   /* ---------- açılış ---------- */
@@ -139,6 +148,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
     sync.setOpenBook(id)
     free.current = 0
     shown.current = undefined
+    later.current = ''
     let file: Blob | undefined
     ;(async () => {
       const b = await db.getBook(id)
@@ -159,7 +169,8 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
           if (!aloud && performance.now() > free.current) { baseline.current = l.fraction; return }
           if (Math.abs(l.fraction - baseline.current) < 1e-6) return
           baseline.current = l.fraction
-          if (!aloud) moved() // kaydırma sürerken süre uzar
+          if (aloud) { clearTimeout(origin.current?.timer); origin.current = null } // dinlemek de okumaktır
+          else moved() // kaydırma sürerken süre uzar
           db.notePlace(id, l, shown.current?.seen)
           clearTimeout(pending.current)
           pending.current = window.setTimeout(save, 600)
@@ -171,7 +182,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
           unbox()
           // Çubuklar açıkken altlarında okunmamış satır kalabilir: ilk dokunuş yalnızca onları kapatır.
           if (zone === 'orta' || live.current.covered) setChrome(c => !c)
-          else { setChrome(false); reading(); zone === 'sag' ? engine.current?.next() : engine.current?.prev() }
+          else { setChrome(false); reading(); heading(zone === 'sag' ? engine.current?.next() : engine.current?.prev()) }
         },
         onKey: k => key.current(k),
         onInput: reading,
@@ -219,7 +230,10 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
       setMarks(m); engine.current?.setMarks(m)
     })
     // Kaydırma çubuğu, tekerlek ve parmakla kaydırma da kullanıcının kendi hareketidir.
-    const area = host.current!, inputs = ['wheel', 'touchmove', 'pointerdown'] as const
+    const area = host.current!, inputs = ['wheel', 'touchmove'] as const
+    // Kaydırma çubuğu basılı tutulup beklenebilir; bırakıldığını tarayıcı bildirmez.
+    const press = () => { reading(); free.current = performance.now() + 60000 }
+    area.addEventListener('pointerdown', press, { passive: true })
     inputs.forEach(n => area.addEventListener(n, reading, { passive: true }))
     const offSync = sync.subscribe(() => { if (engine.current === mineEngine && mineEngine) checkRemote() })
     const hide = () => { if (document.visibilityState === 'hidden') { flush(); const d = draft.current; if (d && d.text.trim() !== d.was) { const text = d.text.trim(); db.editMark(d.id, { note: text }, d.was).catch(() => {}); d.was = text } } }
@@ -229,6 +243,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
       alive = false
       flush()
       keepDraft()
+      area.removeEventListener('pointerdown', press)
       inputs.forEach(n => area.removeEventListener(n, reading))
       sync.setOpenBook(null)
       offDb(); offSync()
@@ -298,7 +313,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
     if (!list.length && e.kind === 'pdf' && !(await e.moreSentences()))
       return notify('Bu PDF’te seçilebilir metin yok, bu yüzden sesli okunamıyor.')
     const s = speaker.current ??= new Speaker({
-      onState: st => { setSpeak(st); if (st === 'kapali') { engine.current?.highlight(null); setTimer(0) } },
+      onState: st => { setSpeak(st); if (st === 'kapali') { moved(); engine.current?.highlight(null); setTimer(0) } },
       onSentence: x => engine.current?.highlight(x.range),
       more: () => engine.current?.moreSentences() ?? Promise.resolve(null),
       onError: m => notify(m, undefined, undefined, 12000),
@@ -331,11 +346,11 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
     if (e.ctrlKey || e.metaKey || e.altKey || t?.closest?.('input,textarea,select,[role=dialog]')) return
     const s = speaker.current
     if (e.key === ' ' && t?.closest?.('button,a')) return
-    const turn = (n: 1 | -1) => { unbox(); if (live.current.covered) return setChrome(false); reading(); n > 0 ? engine.current?.next() : engine.current?.prev() }
+    const turn = (n: 1 | -1) => { unbox(); if (live.current.covered) return setChrome(false); reading(); heading(n > 0 ? engine.current?.next() : engine.current?.prev()) }
     const scrolls = engine.current?.kind === 'pdf' || settings.flow === 'kaydir'
     if (e.key === 'ArrowRight' || e.key === 'PageDown') turn(1)
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp') turn(-1)
-    else if (scrolls && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) engine.current?.nudge(e.key === 'ArrowDown' ? 1 : -1)
+    else if (scrolls && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { reading(); engine.current?.nudge(e.key === 'ArrowDown' ? 1 : -1) }
     else if (e.key === 'Home' || e.key === 'End') { jumping(); engine.current?.goToFraction(e.key === 'Home' ? 0 : 1) }
     else if (e.key === ' ') { if (s && s.state !== 'kapali') s.state === 'durdu' ? s.resume() : s.pause(); else turn(e.shiftKey ? -1 : 1) }
     else if (e.key === 'Enter' && !wide && !t?.closest?.('button,a')) setChrome(c => !c)
@@ -345,7 +360,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
   }
   useEffect(() => { const f = (e: KeyboardEvent) => key.current(e); addEventListener('keydown', f); return () => removeEventListener('keydown', f) }, [])
 
-  const goTo = (loc: string) => { jumping(); engine.current?.goTo(loc) }
+  const goTo = (loc: string) => { jumping(); heading(engine.current?.goTo(loc)) }
   const go = (loc: string) => { setPanel(null); goTo(loc) }
   const toc = ready ? engine.current?.toc ?? [] : []
   const currentToc = useMemo(() => toc.find(t => t.label === here?.label)?.href, [toc, here?.label])
@@ -399,7 +414,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
           onClose={() => { keepDraft(); setActive(null); setWriting(false); setSel(null); engine.current?.clearSelection() }} />
       : panel === 'icindekiler' && !wide ? <Sheet title="İçindekiler" className="uzun" onClose={() => setPanel(null)}><Toc items={toc} current={currentToc} onGo={go} /></Sheet>
       : panel === 'notlar' && !roomy ? <Sheet title="Notlar" className="uzun" onClose={() => setPanel(null)}>{notes}</Sheet>
-      : panel === 'ara' && engine.current ? <Search engine={engine.current} memo={found} onGo={loc => { boxes.current = true; if (!wide) setPanel(null); jumping(); engine.current?.showHit(loc) }} onClose={() => { boxes.current = true; unbox(); setPanel(null) }} />
+      : panel === 'ara' && engine.current ? <Search engine={engine.current} memo={found} onGo={loc => { boxes.current = true; if (!wide) setPanel(null); jumping(); heading(engine.current?.showHit(loc)) }} onClose={() => { boxes.current = true; unbox(); setPanel(null) }} />
       : panel === 'yazi' ? <StyleSheet pdf={engine.current?.kind === 'pdf'} settings={settings} update={update} onClose={() => setPanel(null)} />
       : panel === 'ses' && speaking ? <VoiceSheet settings={settings} update={update} voices={voices} timer={timer} setTimer={setTimer} onClose={() => setPanel(null)} />
       : null}

@@ -75,10 +75,15 @@ export function Search({ engine, memo, onGo, onClose }: { engine: Engine; memo: 
   const list = useRef<HTMLUListElement>(null)
   useEffect(() => {
     if (memo.current.state === 'araniyor') run() // yarıda kalan arama baştan tamamlanır
-    else if (memo.current.at !== undefined) list.current?.children[memo.current.at]?.scrollIntoView({ block: 'center' })
   }, [])
+  // Son açılan sonuç listede belirince bir kez ona kaydırılır.
+  const back = useRef(memo.current.at)
+  useEffect(() => {
+    const row = back.current !== undefined && list.current?.children[back.current]
+    if (row) { back.current = undefined; row.scrollIntoView({ block: 'center' }) }
+  }, [hits])
   return <Sheet title="Kitapta ara" className="uzun" onClose={onClose}>
-    <form className="araform" onSubmit={e => { e.preventDefault(); memo.current.at = undefined; run() }}><input type="search" autoFocus aria-label="Aranacak metin" value={q} onChange={e => setQ(e.target.value)} placeholder="En az iki harf yaz" /><button type="submit" className="dolu">Ara</button></form>
+    <form className="araform" onSubmit={e => { e.preventDefault(); memo.current.at = back.current = undefined; run() }}><input type="search" autoFocus aria-label="Aranacak metin" value={q} onChange={e => setQ(e.target.value)} placeholder="En az iki harf yaz" /><button type="submit" className="dolu">Ara</button></form>
     <p className="soluk" role="status">{state === 'araniyor' ? `Aranıyor… %${Math.round(part * 100)}${hits.length ? `, ${hits.length} sonuç` : ''}` : state === 'bitti' ? hits.length ? `${hits.length}${hits.length >= 300 ? '+' : ''} sonuç` : 'Sonuç yok. Kelimenin bir bölümünü yazmayı dene.' : ''}</p>
     <ul className="sonuclar" ref={list}>{hits.map((h, i) => <li key={i}><button type="button" aria-current={memo.current.at === i ? 'true' : undefined} onClick={() => { memo.current.at = i; onGo(h.loc) }}>{h.pre}<b>{h.match}</b>{h.post}{h.label && <span className="soluk">{h.label}</span>}</button></li>)}</ul>
   </Sheet>

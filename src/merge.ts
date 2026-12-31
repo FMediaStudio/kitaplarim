@@ -11,7 +11,7 @@ const DEVICE = /^[a-f0-9]{8}$/
 const FORMATS = ['epub', 'pdf', 'mobi', 'azw3', 'fb2']
 const COLORS = ['altin', 'mavi', 'pembe']
 
-const parseSeen = (x: unknown): Seen => {
+export const parseSeen = (x: unknown): Seen => {
   const out: Seen = {}
   if (isObj(x)) for (const [k, v] of Object.entries(x)) if (DEVICE.test(k) && isNum(v) && v > 0 && v < Number.MAX_SAFE_INTEGER / 2) out[k] = v
   return out

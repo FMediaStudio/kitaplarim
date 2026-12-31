@@ -1,5 +1,5 @@
 import { openDB, type DBSchema } from 'idb'
-import { joinNotes, mergeBook, mergeMark, withSeen } from './merge'
+import { joinNotes, mergeBook, mergeMark, parseSeen, withSeen } from './merge'
 import { defaultSettings, type Book, type Mark, type Position, type RemotePosition, type Seen, type Settings } from './types'
 
 interface Schema extends DBSchema {
@@ -116,7 +116,7 @@ const recovered = db.then(async () => {
   let keys: string[] = []
   try { keys = Object.keys(localStorage).filter(k => k.startsWith('yer:')) } catch { return }
   for (const k of keys) {
-    try { const p = JSON.parse(store.get(k)!); if (typeof p.loc === 'string' && Number.isFinite(p.fraction)) await writePlace(k.slice(4), p, p.seen) } catch (e) { console.warn(e) }
+    try { const p = JSON.parse(store.get(k)!); if (typeof p.loc === 'string' && Number.isFinite(p.fraction)) await writePlace(k.slice(4), { ...p, label: String(p.label ?? '') }, p.seen && parseSeen(p.seen)) } catch (e) { console.warn(e) }
     store.del(k)
   }
 }).catch(() => {})
