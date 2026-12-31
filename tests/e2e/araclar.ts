@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { chromium, expect, type BrowserContext, type Frame, type Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { expect, type BrowserContext, type Frame, type Page } from '@playwright/test'
 import { strToU8, zipSync } from 'fflate'
 
 const para = (b: number, i: number) => `Bölüm ${b} paragraf ${i} burada başlar. Işığın değdiği yaşlı ağaç, sıcak bir öğleden sonra ıssızdı. Köpek gölgede uyuyor, çocuklar uzaktan bağırıyordu. Hiç kimse şaşırmadı.`
@@ -38,14 +39,8 @@ export function mobi(title: string, extra = ''): Buffer {
   return Buffer.concat([head, ...all])
 }
 
-let pdfBuf: Promise<Buffer> | undefined
-export const pdf = () => pdfBuf ??= (async () => {
-  const b = await chromium.launch({ channel: 'chrome' }), p = await b.newPage()
-  await p.setContent(`<title>Deneme PDF</title><style>body{font:16px Arial}section{break-after:page}</style>${Array.from({ length: 12 }, (_, s) => `<section><h2>Sayfa ${s + 1}</h2>${Array.from({ length: 8 }, (_, k) => `<p>${para(s + 1, k + 1)}</p>`).join('')}</section>`).join('')}`)
-  const out = await p.pdf({ format: 'A5' })
-  await b.close()
-  return out
-})()
+/** 12 sayfalık A5 örnek; her sayfada başlık ve metin var. */
+export const pdf = async () => readFileSync('tests/e2e/ornek.pdf')
 
 export async function add(page: Page, name: string, buffer: Buffer, title: string | RegExp) {
   await page.getByTestId('dosya').setInputFiles({ name, mimeType: 'application/octet-stream', buffer })
