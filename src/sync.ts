@@ -22,10 +22,7 @@ export const getState = () => state
 export const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f) } }
 
 export const loadConfig = async () => { const c = await db.getKV<SyncConfig>('sync'); return c && { ...c, deviceId: db.me } }
-export const parseRepo = (s: string) => {
-  const m = s.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '').match(/^([\w.-]+)\/([\w.-]+)$/)
-  return m ? `${m[1]}/${m[2]}` : null
-}
+export { parseRepo } from './pair'
 
 const toBase64 = (b: Blob) => new Promise<string>((ok, no) => {
   const r = new FileReader()
