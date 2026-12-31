@@ -301,8 +301,43 @@ test('kaydırma çubuğu basılı beklense de varılan yer kaydedilir', async ({
   await page.goto('/'); await add(page, 'd.pdf', await pdf(), /Deneme PDF/)
   await page.getByRole('link', { name: /Deneme PDF/ }).click(); await page.waitForTimeout(1500)
   await page.locator('.pdf').evaluate(e => e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
-  await page.waitForTimeout(6000)
+  await page.locator('.pdf').evaluate(e => { e.scrollTop = e.scrollHeight * .15 })
+  await page.waitForTimeout(6500)
   await page.locator('.pdf').evaluate(e => { e.scrollTop = e.scrollHeight * .5 })
   await page.waitForTimeout(1200)
   expect((await pos(page))?.fraction).toBeGreaterThan(.3)
+})
+
+test('sonuna kadar dinlenen kitap son sayfasında açılır', async ({ page }) => {
+  await fakeVoice(page); await page.goto('/')
+  await add(page, 'a.epub', epub({ chapters: 2, paras: 6 }), /Issız Ağaç/); await open(page, /Issız Ağaç/)
+  await tool(page, 'Dinle').click()
+  await expect(page.locator('.sescubugu')).toBeVisible()
+  await expect(page.locator('.sescubugu')).toHaveCount(0, { timeout: 30_000 })
+  await page.waitForTimeout(1200)
+  await expect(page.getByLabel('Kitaptaki yer')).toHaveValue('1000')
+  await home(page); await open(page, /Issız Ağaç/)
+  await expect(page.getByLabel('Kitaptaki yer')).toHaveValue('1000')
+})
+
+test('çok yavaş açılan bölüme atlanınca varılan yer kaydedilir', async ({ page }) => {
+  // Sayfanın saati bölüm yüklenirken ileri alınır: yükleme 5 saniyeden uzun sürmüş gibi olur.
+  await page.addInitScript(() => {
+    const now = performance.now.bind(performance)
+    let ek = 0
+    performance.now = () => now() + ek
+    ;(window as any).yavasla = () => { ek += 7000 }
+  })
+  await page.goto('/'); await add(page, 'a.epub', epub(), /Issız Ağaç/); await open(page, /Issız Ağaç/)
+  await page.waitForTimeout(600)
+  const ilk = +await page.getByLabel('Kitaptaki yer').inputValue()
+  await page.getByLabel('Kitaptaki yer').evaluate((e: HTMLInputElement) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(e, '700')
+    e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true }))
+    ;(window as any).yavasla()
+  })
+  await page.waitForTimeout(1500)
+  const at = +await page.getByLabel('Kitaptaki yer').inputValue()
+  expect(at).toBeGreaterThan(ilk + 300)
+  expect(Math.abs((await pos(page)).fraction * 1000 - at)).toBeLessThan(2)
 })

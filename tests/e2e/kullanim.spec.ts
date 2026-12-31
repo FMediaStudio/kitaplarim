@@ -156,3 +156,33 @@ test('pencere kapanır kapanmaz başka sayfaya geçilirse geri dönülmez', asyn
     await expect(page.getByRole('heading', { name: /Eşitleme/ }).first()).toBeVisible()
   }
 })
+
+test('arama bitmeden açılan sonuç, aramaya dönünce yine görünür', async ({ page }) => {
+  await add(page, 'a.epub', epub({ chapters: 280, paras: 2 }), /Issız Ağaç/)
+  await open(page, /Issız Ağaç/)
+  if (phone(page)) await bars(page).catch(() => {})
+  await tool(page, 'Ara').click()
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 })
+  await page.getByLabel('Aranacak metin').fill('Bölüm')
+  await page.keyboard.press('Enter')
+  const row = page.locator('.sonuclar button').nth(25)
+  // Arama sürerken, sayfa içinden tıklanır: dışarıdan tıklama aramanın bitmesine yetişmeyebilir.
+  expect(await page.evaluate(() => new Promise<string>(ok => {
+    const f = () => {
+      const b = document.querySelectorAll<HTMLElement>('.sonuclar button')[25]
+      if (!b) return requestAnimationFrame(f)
+      const s = document.querySelector('.araform ~ [role=status]')!.textContent!
+      b.click(); ok(s)
+    }
+    f()
+  }))).toContain('Aranıyor')
+  if (!phone(page)) await page.keyboard.press('Escape')
+  await expect(page.locator('.sonuclar')).toHaveCount(0)
+  if (phone(page)) { if (!await tool(page, 'Ara').isVisible()) await bars(page) }
+  await tool(page, 'Ara').click()
+  await expect(row).toHaveAttribute('aria-current', 'true', { timeout: 20_000 })
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+  await expect(page.locator('.sonuclar ~ *, .araform ~ [role=status]').first()).not.toContainText('Aranıyor', { timeout: 20_000 })
+  await expect(row).toBeInViewport()
+})

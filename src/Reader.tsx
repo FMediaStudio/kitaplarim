@@ -41,7 +41,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
   const [timer, setTimer] = useState<number | 'bolum'>(0)
   const [ask, setAsk] = useState<RemotePosition | null>(null)
 
-  const baseline = useRef(-1), latest = useRef<Location | null>(null), pending = useRef(0)
+  const baseline = useRef({ fraction: -1, loc: '' }), latest = useRef<Location | null>(null), pending = useRef(0)
   /** Ekranda duran yer. Başka sekmeler kaydı değiştirebileceği için karar ve kayıt buna göre yapılır. */
   const shown = useRef<Position | undefined>(undefined)
   const free = useRef(0), draft = useRef<{ id: string; was: string; text: string } | null>(null)
@@ -85,12 +85,13 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
   // Infinity: kitap daha açılmadı. Açılış ne kadar sürerse sürsün, ilk yer bildirimi okuma sayılmaz.
   // Yalnızca kullanıcı ilerlediğinde ya da kitap sesli okunurken yer kaydedilir. Açılış, geç yüklenen
   // yazı tipi, ayar ve pencere değişikliği de yer bildirir ama okuma sayılmaz.
-  const moved = useCallback(() => { free.current = performance.now() + 5000 }, [])
+  const moved = useCallback(() => { free.current = Math.max(free.current, performance.now() + 5000) }, [])
   /** Yavaş açılan bölümlerde de varılan yer kaydedilsin diye gidiş bitene kadar beklenir. */
+  const going = useRef(0)
   const heading = useCallback(async (go: void | Promise<void>) => {
     if (!go) return
-    free.current = Infinity
-    try { await go } finally { if (free.current === Infinity) moved() }
+    const until = going.current = performance.now() + 60000
+    try { await go } catch (e) { console.warn(e) } finally { if (going.current === until) { going.current = 0; moved() } }
   }, [moved])
   const save = useCallback(async () => {
     clearTimeout(pending.current)
@@ -146,7 +147,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
   useEffect(() => {
     let alive = true, mineEngine: Engine | null = null
     sync.setOpenBook(id)
-    free.current = 0
+    free.current = going.current = 0
     shown.current = undefined
     later.current = ''
     let file: Blob | undefined
@@ -166,9 +167,9 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
           latest.current = l
           setHere(l)
           const aloud = speaker.current && speaker.current.state !== 'kapali' && speaker.current.state !== 'durdu'
-          if (!aloud && performance.now() > free.current) { baseline.current = l.fraction; return }
-          if (Math.abs(l.fraction - baseline.current) < 1e-6) return
-          baseline.current = l.fraction
+          if (!aloud && performance.now() > Math.max(free.current, going.current)) { baseline.current = l; return }
+          if (l.loc === baseline.current.loc && Math.abs(l.fraction - baseline.current.fraction) < 1e-6) return
+          baseline.current = l
           if (aloud) { clearTimeout(origin.current?.timer); origin.current = null } // dinlemek de okumaktır
           else moved() // kaydırma sürerken süre uzar
           db.notePlace(id, l, shown.current?.seen)
@@ -351,7 +352,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
     if (e.key === 'ArrowRight' || e.key === 'PageDown') turn(1)
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp') turn(-1)
     else if (scrolls && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { reading(); engine.current?.nudge(e.key === 'ArrowDown' ? 1 : -1) }
-    else if (e.key === 'Home' || e.key === 'End') { jumping(); engine.current?.goToFraction(e.key === 'Home' ? 0 : 1) }
+    else if (e.key === 'Home' || e.key === 'End') { jumping(); heading(engine.current?.goToFraction(e.key === 'Home' ? 0 : 1)) }
     else if (e.key === ' ') { if (s && s.state !== 'kapali') s.state === 'durdu' ? s.resume() : s.pause(); else turn(e.shiftKey ? -1 : 1) }
     else if (e.key === 'Enter' && !wide && !t?.closest?.('button,a')) setChrome(c => !c)
     else if (e.key === 'Escape') { if (panel || active || sel || ask) closeAll(); else if (!wide) setChrome(c => !c) }
@@ -378,7 +379,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
     <button type="button" onClick={() => toggle('yazi')}><span className="aa" aria-hidden="true">Aa</span>Yazı</button>
   </>
   const mark = <button type="button" className="icon" aria-label={bookmark ? 'Yer imini kaldır' : 'Yer imi ekle'} aria-pressed={!!bookmark} disabled={!ready} onClick={toggleBookmark}><Icon name="bookmark" fill={!!bookmark} /></button>
-  const slider = <div className="konum"><input type="range" min={0} max={1000} aria-label="Kitaptaki yer" value={Math.round((here?.fraction ?? 0) * 1000)} disabled={!ready} aria-valuetext={here?.page ?? percent} onChange={e => { jumping(); engine.current?.goToFraction(+e.target.value / 1000) }} /><span>{here?.page ?? percent}</span></div>
+  const slider = <div className="konum"><input type="range" min={0} max={1000} aria-label="Kitaptaki yer" value={Math.round((here?.fraction ?? 0) * 1000)} disabled={!ready} aria-valuetext={here?.page ?? percent} onChange={e => { jumping(); heading(engine.current?.goToFraction(+e.target.value / 1000)) }} /><span>{here?.page ?? percent}</span></div>
 
   return <div className={`okuma ${chrome && !wide ? 'acik' : ''} ${notesBeside ? 'notlu' : ''}`}>
     {wide && <nav className="yan" aria-label="İçindekiler">

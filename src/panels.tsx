@@ -51,7 +51,7 @@ export const emptySearch = (): Found => ({ q: '', hits: [], state: 'bos' })
 
 export function Search({ engine, memo, onGo, onClose }: { engine: Engine; memo: { current: Found }; onGo(loc: string): void; onClose(): void }) {
   // Bir sonuca gidince panel kapanır; yeniden açılınca sonuçlar yerinde durur.
-  const [q, setQ] = useState(memo.current.q), [hits, setHits] = useState(memo.current.hits), [state, setState] = useState(memo.current.state), [part, setPart] = useState(0)
+  const [q, setQ] = useState(memo.current.q), [hits, setHits] = useState(memo.current.state === 'araniyor' ? [] : memo.current.hits), [state, setState] = useState(memo.current.state), [part, setPart] = useState(0)
   const stop = useRef<AbortController | null>(null)
   useEffect(() => () => stop.current?.abort(), [])
   const run = async () => {
