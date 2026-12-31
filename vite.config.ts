@@ -13,16 +13,18 @@ const CSP = [
 
 const walk = (d: string): string[] => readdirSync(d).flatMap(f => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : [p] })
 
+let out = 'dist'
 const shell = (): Plugin => ({
   name: 'kabuk',
+  configResolved(c) { out = c.build.outDir },
   apply: 'build',
   transformIndexHtml: () => [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: CSP }, injectTo: 'head-prepend' }],
   closeBundle() {
-    const files = walk('dist').map(f => relative('dist', f).replaceAll('\\', '/')).filter(f => f !== 'sw.js' && !/\.map$|LICENSE|^pdfjs\/(cmaps|standard_fonts|wasm|surum)/.test(f))
+    const files = walk(out).map(f => relative(out, f).replaceAll('\\', '/')).filter(f => f !== 'sw.js' && !/\.map$|LICENSE|^pdfjs\/(cmaps|standard_fonts|wasm|surum)/.test(f))
     const h = createHash('sha256')
-    for (const f of files) h.update(f).update(readFileSync(join('dist', f)))
+    for (const f of files) h.update(f).update(readFileSync(join(out, f)))
     const sw = readFileSync('src/sw.js', 'utf8').replace('__SURUM__', h.digest('hex').slice(0, 12)).replace('__DOSYALAR__', JSON.stringify(files))
-    writeFileSync('dist/sw.js', sw)
+    writeFileSync(join(out, 'sw.js'), sw)
   },
 })
 

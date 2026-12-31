@@ -869,6 +869,7 @@ class Loader {
         return this.createURL(href, result, mediaType, parent)
     }
     async replaceCSS(str, href, parents = []) {
+        str = str.replace(/\s{16,}/g, ' ') // Kitaplarım: boşluk yığını aşağıdaki deseni kilitlemesin
         const replacedUrls = await replaceSeries(str,
             /url\(\s*["']?([^'"\n]*?)\s*["']?\s*\)/gi,
             (_, url) => this.loadHref(url, href, parents)

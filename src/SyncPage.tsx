@@ -1,5 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Icon } from './icons'
+import { me } from './db'
+import { homeLink } from './nav'
 import * as sync from './sync'
 import type { SyncConfig } from './types'
 import { ago, notify } from './ui'
@@ -23,7 +25,7 @@ export function SyncPage() {
     if (!t) return setError('Erişim anahtarını gir.')
     setBusy(true); setError('')
     try {
-      const next = { repo: r, token: t, deviceName: name.trim() || guess(), deviceId: cfg?.deviceId ?? crypto.randomUUID().slice(0, 8) }
+      const next = { repo: r, token: t, deviceName: name.trim() || guess(), deviceId: me }
       await sync.connect(next)
       setCfg(next); setToken('')
       if (sync.getState().kind === 'tamam') notify('Eşitleme açıldı')
@@ -31,7 +33,7 @@ export function SyncPage() {
     setBusy(false)
   }
 
-  return <div className="sayfa"><header><a className="icon" href="#/" aria-label="Kitaplarıma dön"><Icon name="back" /></a><h1>Eşitleme</h1></header>
+  return <div className="sayfa"><header><a className="icon" href="#/" onClick={homeLink} aria-label="Kitaplarıma dön"><Icon name="back" /></a><h1>Eşitleme</h1></header>
     {cfg && <section className="kutu"><p><strong>{cfg.repo}</strong></p>
       <p role="status">{state.kind === 'hata' ? state.message : state.kind === 'tamam' ? `Son eşitleme ${ago(state.at)}.` : state.kind === 'calisiyor' ? 'Eşitleniyor…' : 'Çevrimdışısın. Bağlanınca kendiliğinden eşitlenecek.'}</p>
       <div className="ikili"><button type="button" className="cerceve" onClick={async () => { await sync.disconnect(); setCfg(undefined); notify('Eşitleme bu cihazda kapatıldı') }}>Eşitlemeyi kapat</button><button type="button" className="dolu" disabled={state.kind === 'calisiyor'} onClick={() => sync.sync()}>Şimdi eşitle</button></div></section>}

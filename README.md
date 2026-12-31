@@ -9,8 +9,10 @@ Telefonda ve bilgisayarda çalışan, çevrimdışı açılan e-kitap okuyucu. E
 |---|---|
 | `src/engine/epub.ts` | EPUB, MOBI, AZW3, FB2 (foliate-js) |
 | `src/engine/pdf.ts` | PDF görüntüleyici |
-| `src/sync.ts`, `src/merge.ts` | GitHub eşitlemesi ve "kaldığın yer" kararı |
+| `src/sync.ts`, `src/merge.ts` | GitHub eşitlemesi, birleştirme ve "kaldığın yer" kararı. Cihaz saatine güvenilmez; her kayıt hangi cihazın değişikliklerini gördüğünü taşır |
 | `src/tts.ts`, `src/sentences.ts` | Sesli okuma ve cümle ayırma |
 | `src/Reader.tsx`, `src/Library.tsx` | Okuma ekranı ve kitaplık |
 
-Kitap içindeki komutlar `vite.config.ts` içindeki güvenlik kuralıyla engellenir. Bu kuralı gevşetme: eşitleme anahtarı aynı yerde durur.
+Kitap içindeki komutlar iki katmanla engellenir: `src/engine/sanitize.ts` sayfayı temizler, `vite.config.ts` içindeki güvenlik kuralı kalanını durdurur. Bu kuralı gevşetme: eşitleme anahtarı aynı yerde durur.
+
+Tüm testleri aynı anda koşmak için: `npm run build && sh tests/kos.sh`

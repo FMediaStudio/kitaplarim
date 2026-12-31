@@ -1,0 +1,130 @@
+import { expect, test, type Page } from '@playwright/test'
+import { add, bars, bookFrame, epub, mobi, open, pdf, pos, select } from './araclar'
+
+const phone = (p: Page) => p.viewportSize()!.width < 1000
+const tool = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
+const toast = (p: Page) => p.locator('.toast')
+test.beforeEach(({ page }) => page.goto('/'))
+
+test('Geri tuşu önce paneli kapatır, sonra kitaptan çıkar', async ({ page }) => {
+  await add(page, 'a.epub', epub(), /Issız Ağaç/)
+  await page.getByRole('button', { name: /seçenekleri/ }).click()
+  await page.goBack()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: /Issız Ağaç/ })).toBeVisible()
+  await open(page, /Issız Ağaç/)
+  await tool(page, 'Yazı').click()
+  await page.goBack()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByTestId('metin')).toBeVisible()
+  // Yazarken Geri: panel kapanır, yazılan kalır.
+  await select(page)
+  await page.getByRole('button', { name: /^Not ekle$/ }).first().click()
+  await page.getByRole('textbox', { name: 'Notun' }).fill('geri tuşu')
+  await page.goBack()
+  await expect(toast(page)).toContainText('Not kaydedildi')
+  await expect(page.getByTestId('metin')).toBeVisible()
+  // Panel açıkken "Kitaplarım" da doğru çalışır; ardından Geri kitabı yeniden açmaz.
+  await bars(page)
+  await tool(page, 'Yazı').click()
+  if (phone(page)) await tool(page, 'Kapat').click()
+  await page.getByRole('link', { name: /Kitaplarım/ }).click()
+  await expect(page.getByRole('link', { name: /Issız Ağaç/ })).toBeVisible()
+  await page.waitForTimeout(300)
+  expect(new URL(page.url()).hash.replace('#/', '').replace('#', '')).toBe('')
+  await open(page, /Issız Ağaç/)
+  await page.goBack()
+  await expect(page.getByRole('link', { name: /Issız Ağaç/ })).toBeVisible()
+})
+
+test('atlayınca önceki yere dönülür', async ({ page }) => {
+  await add(page, 'a.epub', epub({ extra: '<p><a id="ic" href="b5.xhtml">sona git</a></p>' }), /Issız Ağaç/)
+  await open(page, /Issız Ağaç/)
+  const at = () => page.getByLabel('Kitaptaki yer').getAttribute('aria-valuetext')
+  const ilk = await at()
+  expect(ilk).toMatch(/^%\d+$/)
+  await bookFrame(page).evaluate(() => (document.querySelector('#ic') as HTMLElement).click())
+  await expect(toast(page)).toContainText(/noktasındasın/)
+  expect(await at()).not.toBe(ilk)
+  await tool(page, 'Geri dön').click()
+  await expect.poll(at).toBe(ilk)
+  await page.getByLabel('Kitaptaki yer').fill('700')
+  await expect(toast(page)).toContainText(/%[67]\d noktasındasın/)
+  await tool(page, 'Geri dön').click()
+  await expect.poll(at).toBe(ilk)
+  await expect.poll(async () => Math.round((await pos(page)).fraction * 100)).toBe(+ilk!.slice(1))
+})
+
+test('arama ve not alanı hazır açılır, arama sonuçları kaybolmaz', async ({ page }) => {
+  await add(page, 'a.epub', epub(), /Issız Ağaç/)
+  await open(page, /Issız Ağaç/)
+  await tool(page, 'Ara').click()
+  await page.waitForTimeout(100)
+  await page.keyboard.type('köpek')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText(/^\d+\+? sonuç$/)).toBeVisible()
+  const n = await page.locator('.sonuclar li').count()
+  await page.locator('.sonuclar button').nth(5).click()
+  if (phone(page)) {
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await bars(page)
+    await tool(page, 'Ara').click()
+    await expect(page.getByLabel('Aranacak metin')).toHaveValue('köpek')
+    await expect(page.locator('.sonuclar li')).toHaveCount(n)
+  }
+  await tool(page, 'Kapat').click()
+  await select(page)
+  await page.getByRole('button', { name: /^Not ekle$/ }).first().click()
+  await page.waitForTimeout(100)
+  await page.keyboard.type('hemen yazdım')
+  await expect(page.getByRole('textbox', { name: 'Notun' })).toHaveValue('hemen yazdım')
+})
+
+test('klavye: Escape paneli kapatır, çubuklar geri gelir, kaydırma tuşları çalışır', async ({ page }) => {
+  await add(page, 'a.epub', epub(), /Issız Ağaç/)
+  await add(page, 'b.pdf', await pdf(), /b|PDF/i)
+  await open(page, /Issız Ağaç/)
+  await tool(page, 'Yazı').click()
+  await bookFrame(page).evaluate(() => { document.body.tabIndex = -1; document.body.focus(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  if (phone(page)) {
+    await page.keyboard.press('ArrowRight')
+    await expect(page.locator('.okuma.acik')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.okuma.acik')).toHaveCount(1)
+  }
+  await page.goto('/#/')
+  await page.locator('main li a').filter({ hasNotText: 'Issız' }).click()
+  await expect(page.locator('.bekle')).toHaveCount(0)
+  await page.waitForTimeout(500)
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown')
+  await expect.poll(() => page.locator('.pdf').evaluate(e => e.scrollTop)).toBeGreaterThan(60)
+  await page.keyboard.press('End')
+  await expect(page.getByLabel('Kitaptaki yer')).toHaveAttribute('aria-valuetext', '12 / 12')
+})
+
+test('dokunma: çubuklar açıkken satır atlanmaz, kenar boşluğu çalışır, bildirim engel olmaz', async ({ page }) => {
+  await add(page, 'a.epub', epub(), /Issız Ağaç/)
+  await expect(toast(page)).toBeVisible()
+  // Bildirim hâlâ ekrandayken altındaki kitap açılabilir.
+  const b = (await toast(page).locator('span').boundingBox())!
+  const alt = await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.toast'), [b.x + 5, b.y + b.height / 2])
+  expect(alt).toBe(false)
+  await open(page, /Issız Ağaç/)
+  const box = (await page.getByTestId('metin').boundingBox())!, loc = async () => (await pos(page))?.loc
+  if (phone(page)) {
+    await page.mouse.click(box.x + box.width - 30, box.y + 300)
+    await expect(page.locator('.okuma.acik')).toHaveCount(0)
+    await page.waitForTimeout(900)
+    expect(await loc()).toBeUndefined()
+  }
+  await page.mouse.click(box.x + box.width - 3, box.y + 300)
+  await expect.poll(loc).toBeTruthy()
+})
+
+test('kapaksız kitap kapak görünümünde bir kez aranır', async ({ page }) => {
+  await add(page, 'm.mobi', mobi('Kapaksız'), /Kapaksız/)
+  await tool(page, 'Kapak görünümü').click()
+  await expect(page.locator('span.kapak span')).toHaveText('Kapaksız')
+  expect(await page.evaluate(() => new Promise(ok => { const r = indexedDB.open('kitaplarim'); r.onsuccess = () => { const q = r.result.transaction('covers').objectStore('covers').getAll(); q.onsuccess = () => ok(q.result.map((b: Blob) => b.size)) } }))).toEqual([0])
+})

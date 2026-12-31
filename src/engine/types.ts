@@ -10,6 +10,11 @@ export interface EngineEvents {
   onMark(loc: string): void
   onTap(zone: 'sol' | 'orta' | 'sag'): void
   onKey(e: KeyboardEvent): void
+  /** Kitabın içindeki bir bağlantıyla başka yere gidiliyor. */
+  onJump(): void
+  onLink(url: string): void
+  /** Kullanıcı kitabı kaydırıyor ya da çeviriyor. */
+  onInput(): void
 }
 
 export interface Engine {
@@ -19,12 +24,16 @@ export interface Engine {
   start(loc: string | null): Promise<void>
   goTo(target: string): Promise<void>
   goToFraction(f: number): Promise<void>
+  /** Bu yer şu an ekranda mı? */
+  shows(loc: string): boolean
+  /** Kaydırarak okurken birkaç satır ilerler. */
+  nudge(n: 1 | -1): void
   next(): void
   prev(): void
   apply(s: Settings): void
   setMarks(m: Mark[]): void
   clearSelection(): void
-  search(q: string, signal: AbortSignal): AsyncGenerator<SearchHit>
+  search(q: string, signal: AbortSignal, progress: (part: number) => void): AsyncGenerator<SearchHit>
   clearSearch(): void
   /** Görünen yerden (ya da verilen seçimden) başlayan cümleler. */
   sentences(fromLoc?: string): Promise<{ list: Sentence[]; from: number }>
@@ -34,12 +43,14 @@ export interface Engine {
 }
 
 export const markColors: Record<Mark['color'], string> = { altin: '#ecc983', mavi: '#a5cbf3', pembe: '#f4afc0' }
-const markDark: Record<Mark['color'], string> = { altin: '#94741f', mavi: '#2d6198', pembe: '#94435a' }
-export const markColor = (c: Mark['color'], t: Settings['theme']) => (themes[t].dark ? markDark : markColors)[c]
+// Koyu temalarda üstündeki yazı en az 4,5:1 karşıtlıkta okunur.
+const markGri: Record<Mark['color'], string> = { altin: '#7a5f1c', mavi: '#2d6198', pembe: '#94435a' }
+const markGece: Record<Mark['color'], string> = { altin: '#684f10', mavi: '#24507f', pembe: '#823650' }
+export const markColor = (c: Mark['color'], t: Settings['theme']) => (t === 'gece' ? markGece : t === 'gri' ? markGri : markColors)[c]
 export const themes: Record<Settings['theme'], { bg: string; ink: string; dark: boolean; spoken: string }> = {
   beyaz: { bg: '#ffffff', ink: '#192536', dark: false, spoken: '#cddcf2' },
   sepya: { bg: '#f3e7cf', ink: '#3b2b17', dark: false, spoken: '#dccda9' },
-  gri: { bg: '#3c434d', ink: '#eef1f5', dark: true, spoken: '#56749f' },
+  gri: { bg: '#3c434d', ink: '#eef1f5', dark: true, spoken: '#4b678f' },
   gece: { bg: '#000000', ink: '#c3c9d2', dark: true, spoken: '#2c4670' },
 }
 

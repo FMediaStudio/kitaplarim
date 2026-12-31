@@ -3,6 +3,7 @@ import type { Mark, SearchHit, Settings, TocItem } from '../types'
 import { detectLang, sentencesFrom, type Sentence } from '../sentences'
 import { markColor, themes, type Engine, type EngineEvents } from './types'
 import { loadFoliate, loadOverlayer, plain } from './foliate'
+import { cleanUrl } from './sanitize'
 
 const lines = { dar: 1.4, orta: 1.6, genis: 1.9 }
 const families = {
@@ -18,7 +19,6 @@ const face = (name: string, file: string) => (['latin', 'latin-ext'] as const).f
 export function bookCss(s: Settings): string {
   const t = themes[s.theme], fam = families[s.font]
   return `${face("'Atkinson Hyperlegible Next'", 'atkinson-hyperlegible-next')}${face('Literata', 'literata')}
-@namespace epub "http://www.idpf.org/2007/ops";
 html{font-size:${s.size}px!important;color:${t.ink}!important;background:none!important;color-scheme:${t.dark ? 'dark' : 'light'}}
 body{background:none!important;color:inherit!important;font-size:1em}
 ${fam ? `html,body,p,li,dd,dt,blockquote,div,span,a,td,th,h1,h2,h3,h4,h5,h6,em,i,b,strong{font-family:${fam}!important}` : ''}
@@ -27,9 +27,8 @@ p,li,blockquote,dd{hyphens:manual}
 a:any-link{color:inherit;text-decoration-color:currentColor}
 img,svg,video{max-width:100%}
 pre{white-space:pre-wrap!important}
-aside[epub|type~="footnote"],aside[epub|type~="endnote"]{display:none}
 ${s.theme === 'beyaz' ? '' : '*{color:inherit!important;background-color:transparent!important;border-color:currentColor}'}
-::selection{background:${t.dark ? '#5d7fb3' : '#b9cdeb'}}`
+::selection{background:${s.theme === 'gece' ? '#2f5288' : t.dark ? '#3f5f91' : '#b9cdeb'}}`
 }
 
 export async function openEpub(host: HTMLElement, file: File, ev: EngineEvents, initial: Settings, tagged: string): Promise<Engine> {
@@ -40,6 +39,18 @@ export async function openEpub(host: HTMLElement, file: File, ev: EngineEvents, 
   host.append(view)
   await view.open(file)
   const { book, renderer } = view
+  for (const s of book.sections) {
+    if (!s?.load) continue
+    const { load, unload } = s
+    let raw: string | undefined, clean: Promise<string> | undefined
+    s.load = async () => {
+      const url = await load.call(s)
+      if (typeof url !== 'string') return url
+      if (url !== raw) { raw = url; clean = cleanUrl(url) }
+      return clean
+    }
+    s.unload = () => { clean?.then(u => URL.revokeObjectURL(u), () => {}); raw = clean = undefined; return unload?.call(s) }
+  }
 
   let settings = initial
   let marks: Mark[] = []
@@ -114,17 +125,27 @@ export async function openEpub(host: HTMLElement, file: File, ev: EngineEvents, 
       ev.onTap(settings.flow === 'kaydir' ? 'orta' : zone < .25 ? 'sol' : zone > .75 ? 'sag' : 'orta')
     })
     doc.addEventListener('keydown', ev.onKey)
+    doc.addEventListener('touchmove', ev.onInput, { passive: true })
     let wheel = 0
     doc.addEventListener('wheel', (e: WheelEvent) => {
+      ev.onInput()
       if (settings.flow === 'kaydir' || e.ctrlKey || Math.abs(e.deltaY) < 8 || e.timeStamp - wheel < 350) return
       wheel = e.timeStamp
       e.deltaY > 0 ? view.next() : view.prev()
     }, { passive: true })
   })
+  // Kitap sayfasının çevresindeki boşluğa dokunmak da sayfa çevirir.
+  const margin = (e: MouseEvent) => {
+    if (selecting) return
+    const b = host.getBoundingClientRect(), zone = (e.clientX - b.left) / b.width
+    ev.onTap(settings.flow === 'kaydir' ? 'orta' : zone < .25 ? 'sol' : zone > .75 ? 'sag' : 'orta')
+  }
+  view.addEventListener('click', margin)
+  view.addEventListener('link', () => ev.onJump())
   view.addEventListener('external-link', (e: any) => {
     e.preventDefault()
     const href = String(e.detail.href_)
-    if (/^https?:/i.test(href)) window.open(href, '_blank', 'noopener,noreferrer')
+    if (/^https?:/i.test(href)) ev.onLink(href)
   })
   view.addEventListener('relocate', ({ detail }: any) => {
     last = detail
@@ -146,6 +167,11 @@ export async function openEpub(host: HTMLElement, file: File, ev: EngineEvents, 
     },
     async goTo(t) { await view.goTo(t) },
     goToFraction: f => view.goToFraction(f),
+    shows(loc) {
+      const c = contents()
+      try { const { index, anchor } = view.resolveCFI(loc); return !!c && index === c.index && inView(anchor(c.doc)) } catch { return false }
+    },
+    nudge: n => { if (settings.flow === 'kaydir') n > 0 ? view.next(80) : view.prev(80) },
     next: () => { view.next() },
     prev: () => { view.prev() },
     apply(s) {
@@ -163,10 +189,11 @@ export async function openEpub(host: HTMLElement, file: File, ev: EngineEvents, 
     },
     setMarks(m) { marks = m; paint() },
     clearSelection() { selecting = false; view.deselect() },
-    async *search(q, signal): AsyncGenerator<SearchHit> {
+    async *search(q, signal, progress): AsyncGenerator<SearchHit> {
       for await (const r of view.search({ query: q, defaultLocale: 'tr', drawOptions: { color: '#7f9ccc', width: 2 } })) {
         if (signal.aborted) return
         if (r === 'done') return
+        if (r.progress) progress(r.progress)
         for (const s of r.subitems ?? []) yield { loc: s.cfi, ...s.excerpt, label: plain(r.label) }
       }
     },

@@ -38,7 +38,7 @@ describe('düz metin', () => {
   })
   it('bölüm kelimesiyle başlayan cümleyi başlık sanmaz', () => expect(splitText('Bölümün sonunda herkes sustu.')[0].title).toBe(''))
   it('EPUB üretir ve özel karakterleri kaçırır', async () => {
-    const b = textToEpub('a < b & c', 'Ad "1"')
+    const b = textToEpub('a < b & c')
     const buf = await new Promise<ArrayBuffer>(ok => { const r = new FileReader(); r.onload = () => ok(r.result as ArrayBuffer); r.readAsArrayBuffer(b) })
     const f = unzipSync(new Uint8Array(buf))
     expect(new TextDecoder().decode(f['b0.xhtml'])).toContain('a &lt; b &amp; c')

@@ -1,5 +1,8 @@
 export type Format = 'epub' | 'pdf' | 'mobi' | 'azw3' | 'fb2'
 
+/** Hangi cihazın kaçıncı değişikliği görüldü (bkz. merge.ts). */
+export type Seen = Record<string, number>
+
 export interface Book {
   id: string
   title: string
@@ -10,6 +13,7 @@ export interface Book {
   addedAt: number
   updatedAt: number
   deleted?: boolean
+  seen?: Seen
 }
 
 export interface Position {
@@ -18,17 +22,12 @@ export interface Position {
   fraction: number
   label: string
   at: number
-  /** Diğer cihazlarla en son uzlaşılan an; at > base ise burada okunmuş demektir. */
-  base: number
+  /** Bu yere kadar okunan cihaz. */
+  by: string
+  seen: Seen
 }
 
-export interface RemotePosition {
-  loc: string
-  fraction: number
-  label: string
-  at: number
-  device: string
-}
+export interface RemotePosition extends Omit<Position, 'bookId'> { device: string }
 
 export type MarkColor = 'altin' | 'mavi' | 'pembe'
 
@@ -45,6 +44,7 @@ export interface Mark {
   createdAt: number
   updatedAt: number
   deleted?: boolean
+  seen?: Seen
 }
 
 export type Theme = 'beyaz' | 'sepya' | 'gri' | 'gece'

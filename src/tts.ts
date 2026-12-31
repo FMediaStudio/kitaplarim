@@ -31,6 +31,7 @@ export class Speaker {
   private list: Sentence[] = []
   private i = 0
   private turn = 0
+  private loading: Promise<boolean> | null = null
   keep: SpeechSynthesisUtterance | null = null
   private lock: WakeLockSentinel | null = null
 
@@ -43,7 +44,20 @@ export class Speaker {
   }
   private sleep() { this.lock?.release().catch(() => {}); this.lock = null }
 
+  /** Sonraki bölüm bir kez istenir; bu sırada duraklatıp sürdürmek bölüm atlatmaz. */
+  private load() {
+    if (this.loading) return this.loading
+    const p: Promise<boolean> = this.o.more().then(next => {
+      if (this.loading !== p) return false
+      this.loading = null
+      if (next) { this.list = next; this.i = 0 }
+      return !!next
+    })
+    return this.loading = p
+  }
+
   play(list: Sentence[], from = 0) {
+    this.loading = null
     this.list = list
     this.i = from
     this.set('hazirlaniyor')
@@ -55,11 +69,9 @@ export class Speaker {
     speechSynthesis.cancel()
     while (this.i >= this.list.length) {
       if (this.stopAtChapterEnd) return this.stop()
-      const next = await this.o.more()
+      const more = await this.load()
       if (turn !== this.turn) return
-      if (!next) return this.stop()
-      this.list = next
-      this.i = 0
+      if (!more) return this.stop()
     }
     this.awake()
     const s = this.list[this.i]
@@ -93,6 +105,7 @@ export class Speaker {
   pause() { this.turn++; speechSynthesis.cancel(); this.sleep(); this.set('durdu') }
   resume() { if (this.state === 'durdu') { this.set('hazirlaniyor'); this.speak() } }
   step(n: 1 | -1) {
+    if (this.loading) return
     this.i = Math.max(0, this.i + n)
     if (this.state === 'durdu') { if (this.list[this.i]) this.o.onSentence(this.list[this.i]) } else this.speak()
   }

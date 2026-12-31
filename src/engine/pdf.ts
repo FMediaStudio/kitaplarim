@@ -4,6 +4,8 @@ import { detectLang, sentencesFrom } from '../sentences'
 import { markColor, themes, type Engine, type EngineEvents } from './types'
 import { loadPdfjs, pdfOptions } from './foliate'
 
+export const MAX_PAGES = 20_000
+
 interface Page { n: number; el: HTMLElement; w: number; h: number; scale: number; ready?: Promise<void>; text?: HTMLElement; overlay?: HTMLElement; cancel?: () => void }
 
 export const parsePdfLoc = (loc: string) => {
@@ -55,6 +57,7 @@ export function joinLines(items: { str?: string; hasEOL?: boolean }[]): { text: 
 export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, initial: Settings, tagged: string): Promise<Engine> {
   const pdfjs = await loadPdfjs()
   const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), ...pdfOptions() }).promise
+  if (pdf.numPages > MAX_PAGES) { pdf.destroy(); throw new Error('PDF çok uzun') }
   const scroller = document.createElement('div')
   scroller.className = 'pdf'
   scroller.tabIndex = -1
@@ -73,8 +76,10 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
     return { n: i + 1, el, w: first.width, h: first.height, scale: 1 }
   })
 
+  let space = 0
+  const measure = () => { space = Math.min(scroller.clientWidth - (scroller.clientWidth > 700 ? 48 : 0), 900) }
   const size = (p: Page) => {
-    p.scale = Math.min(scroller.clientWidth - (scroller.clientWidth > 700 ? 48 : 0), 900) / p.w * settings.zoom
+    p.scale = space / p.w * settings.zoom
     p.el.style.width = `${p.w * p.scale}px`
     p.el.style.height = `${p.h * p.scale}px`
   }
@@ -169,12 +174,13 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
       else if (p.ready && near(p.n) > 6 && p.n !== speakingPage) release(p)
     }
     const end = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
-    ev.onLocation({ loc: `pdf:${page}:${ratio.toFixed(3)}`, fraction: end ? 1 : (page - 1 + ratio) / pages.length, label: labelOf(page), page: `${page} / ${pages.length}` })
+    ev.onLocation({ loc: `pdf:${page}:${ratio.toFixed(3)}`, fraction: end ? 1 : (page - 1 + ratio) / pages.length, label: labelOf(page), page: `${end ? pages.length : page} / ${pages.length}` })
   }
   scroller.addEventListener('scroll', () => { frame ||= requestAnimationFrame(update) }, { passive: true })
 
   const relayout = () => {
     const keep = place()
+    measure()
     for (const p of pages) { release(p); size(p) }
     jump(keep.page, keep.ratio)
     update()
@@ -251,6 +257,7 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
     get lang() { return lang },
     async start(loc) {
       engine.apply(settings)
+      measure()
       pages.forEach(size)
       const l = loc ? parsePdfLoc(loc) : null
       jump(l?.page ?? 1, l?.ratio ?? 0)
@@ -269,6 +276,13 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
       if (b) scroller.scrollTop = Math.max(p.el.offsetTop, scroller.scrollTop + b.top - scroller.getBoundingClientRect().top - scroller.clientHeight * .3)
     },
     async goToFraction(f) { const x = f * pages.length, n = Math.min(pages.length, Math.floor(x) + 1); jump(n, x - n + 1) },
+    shows(loc) {
+      const l = parsePdfLoc(loc), el = l && pages[l.page - 1]?.el
+      if (!el) return false
+      const y = el.offsetTop + l.ratio * el.offsetHeight - scroller.scrollTop
+      return y >= -4 && y < scroller.clientHeight * .85
+    },
+    nudge: n => scroller.scrollBy({ top: n * 80 }),
     next: () => scroller.scrollBy({ top: scroller.clientHeight * .9 }),
     prev: () => scroller.scrollBy({ top: -scroller.clientHeight * .9 }),
     apply(s) {
@@ -280,11 +294,12 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
     },
     setMarks(m) { marks = m; pages.forEach(paint) },
     clearSelection() { selecting = false; getSelection()?.removeAllRanges() },
-    async *search(q, signal): AsyncGenerator<SearchHit> {
+    async *search(q, signal, progress): AsyncGenerator<SearchHit> {
       hits = new Map()
       const needle = fold(q)
       for (const p of pages) {
         if (signal.aborted || !alive) return
+        progress(p.n / pages.length)
         const { text: raw, map } = joinLines((await (await pdf.getPage(p.n)).getTextContent()).items)
         const hay = fold(raw), found: [number, number][] = []
         for (let i = hay.indexOf(needle); i > -1; i = hay.indexOf(needle, i + needle.length)) {

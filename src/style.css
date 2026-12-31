@@ -2,10 +2,10 @@
 @font-face{font-family:'Atkinson Hyperlegible Next';font-weight:200 800;font-display:swap;src:url('/fonts/atkinson-hyperlegible-next-latin-ext-normal.woff2') format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-02BA,U+1E00-1E9F,U+20A0-20AB,U+20AD-20CF}
 
 /* Ana renkler: lacivert #192536, altın #bc9e73. */
-:root{--zemin:#eef2f7;--kagit:#fff;--murekkep:#192536;--lacivert:#192536;--ustunde:#fff;--soluk:#556276;--iz:#cbd5e2;--kenar:#8794a8;--altin:#bc9e73;--sil:#a3223a;color-scheme:light}
-:root[data-tema=sepya]{--zemin:#eaddc2;--kagit:#f3e7cf;--murekkep:#33291b;--soluk:#65573f;--iz:#d2c19d;--kenar:#978665}
-:root[data-tema=gri]{--zemin:#30363f;--kagit:#3c434d;--murekkep:#eef1f5;--lacivert:#d3dff0;--ustunde:#192536;--soluk:#b9c2cf;--iz:#565f6c;--kenar:#8b96a6;--sil:#ffb0bb;color-scheme:dark}
-:root[data-tema=gece]{--zemin:#0b1018;--kagit:#000;--murekkep:#d5dbe4;--lacivert:#c3d3ea;--ustunde:#121b29;--soluk:#97a3b4;--iz:#2a3548;--kenar:#64728a;--sil:#ff9dab;color-scheme:dark}
+:root{--zemin:#eef2f7;--kagit:#fff;--murekkep:#192536;--lacivert:#192536;--ustunde:#fff;--soluk:#556276;--iz:#cbd5e2;--kenar:#748196;--odak:var(--lacivert);--altin:#bc9e73;--sil:#a3223a;color-scheme:light}
+:root[data-tema=sepya]{--zemin:#eaddc2;--kagit:#f3e7cf;--murekkep:#33291b;--soluk:#65573f;--iz:#d2c19d;--kenar:#82724f}
+:root[data-tema=gri]{--zemin:#30363f;--kagit:#3c434d;--murekkep:#eef1f5;--lacivert:#d3dff0;--ustunde:#192536;--soluk:#b9c2cf;--iz:#565f6c;--kenar:#8b96a6;--odak:var(--altin);--sil:#ffb0bb;color-scheme:dark}
+:root[data-tema=gece]{--zemin:#0b1018;--kagit:#000;--murekkep:#d5dbe4;--lacivert:#c3d3ea;--ustunde:#121b29;--soluk:#97a3b4;--iz:#2a3548;--kenar:#64728a;--odak:var(--altin);--sil:#ff9dab;color-scheme:dark}
 *{box-sizing:border-box}
 html,body,#root{height:100%}
 body{margin:0;background:var(--zemin);color:var(--murekkep);font:16px/1.45 'Atkinson Hyperlegible Next',Verdana,sans-serif;-webkit-tap-highlight-color:transparent;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
@@ -16,8 +16,9 @@ button,input,textarea,select{font:inherit;color:inherit}
 button{background:none;border:0;padding:0 12px;min-height:44px;border-radius:10px;cursor:pointer}
 button:disabled{opacity:.55;cursor:default}
 a{color:inherit}
-:focus-visible{outline:3px solid var(--altin);outline-offset:2px}
+:focus-visible{outline:3px solid var(--odak);outline-offset:2px}
 .sheet:focus,.pdf:focus{outline:0}
+.uzak,.sescubugu,.toast{--odak:var(--altin)}
 .icon{width:44px;height:44px;padding:0;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:22px;color:inherit}
 .soluk{color:var(--soluk);font-size:15px}
 .dolu,.cerceve,.sil{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:52px;padding:0 20px;font-size:17px;font-weight:600;text-decoration:none;border-radius:10px}
@@ -93,7 +94,7 @@ ul.kapak .cizgi{margin:6px 0 0}ul.kapak li>.icon{position:absolute;right:-10px;b
 .yanbas{display:flex;justify-content:space-between}.geri{display:flex;align-items:center;gap:4px;min-height:44px;margin-left:-6px;text-decoration:none;font-weight:600}
 .yan h1{margin:12px 0;font-size:24px;line-height:29px;overflow-wrap:anywhere;max-height:116px;overflow:auto;flex:none}
 .toc{flex:1;overflow:auto;min-height:0}
-.toc button{width:100%;text-align:left;padding:8px;border-radius:8px;line-height:21px}
+.toc button{overflow-wrap:anywhere;width:100%;text-align:left;padding:8px;border-radius:8px;line-height:21px}
 .toc [aria-current]{font-weight:700;background:var(--iz)}
 .yan .konum{padding:8px 0 0}
 .yan .araclar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px}
@@ -104,12 +105,12 @@ ul.kapak .cizgi{margin:6px 0 0}ul.kapak li>.icon{position:absolute;right:-10px;b
 .notlar{display:grid;gap:12px;margin-bottom:16px}
 .notlar li{background:var(--kagit);border-radius:12px;padding:14px 16px 6px}
 .sheet .notlar li{background:var(--zemin)}
-.alinti{display:block;width:100%;text-align:left;padding:0;min-height:0;border-radius:4px;font-size:17px;line-height:27px;overflow-wrap:anywhere}
+.alinti{display:block;width:100%;text-align:left;padding:8px 0;min-height:44px;border-radius:4px;font-size:17px;line-height:27px;overflow-wrap:anywhere}
 .alinti svg{vertical-align:-3px}
 .alinti span,.alintim{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:5px;text-decoration-skip-ink:none}
 .notu{margin-top:8px;color:var(--murekkep);white-space:pre-wrap;overflow-wrap:anywhere}
 .notlar form{display:grid;gap:8px;margin-top:8px}
-.satir{display:flex;align-items:center;gap:2px;margin-right:-10px}.satir .soluk{flex:1;min-width:0;font-size:14px}.satir button:not(.icon){padding:0 8px;font-size:14px;font-weight:600}
+.satir{display:flex;align-items:center;gap:2px;margin-right:-10px}.satir .soluk{overflow-wrap:anywhere;flex:1;min-width:0;font-size:14px}.satir button:not(.icon){padding:0 8px;font-size:14px;font-weight:600}
 
 /* açılan paneller */
 .sheet{position:absolute;z-index:3;left:0;right:0;bottom:0;max-height:min(82%,82vh);overflow:auto;background:var(--kagit);color:var(--murekkep);border-radius:20px 20px 0 0;padding:14px 20px max(20px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px;box-shadow:0 -1px 0 var(--iz),0 -12px 40px rgb(10 16 26/.18)}
@@ -138,8 +139,8 @@ legend{padding:0;margin-bottom:6px;color:var(--soluk);font-size:15px}
 .sescubugu~.sheet{bottom:var(--cubuk);max-height:calc(100% - 120px)}
 .okuma:has(.sescubugu) .alt{bottom:calc(var(--cubuk) + 0px)}
 .toast-yeri{position:fixed;z-index:9;left:16px;right:16px;top:calc(max(6px,env(safe-area-inset-top)) + 58px);display:flex;justify-content:center;pointer-events:none}
-.toast{pointer-events:auto;max-width:520px;display:flex;align-items:center;gap:6px;padding:4px 6px 4px 18px;border-radius:14px;background:#192536;color:#fff;box-shadow:0 0 0 1px rgb(255 255 255/.2),0 10px 30px rgb(10 16 26/.3)}
-.toast>span{flex:1;padding:8px 0}.toast button:not(.icon){color:#ecc983;font-weight:700;white-space:nowrap}
+.toast{max-width:520px;display:flex;align-items:center;gap:6px;padding:4px 6px 4px 18px;border-radius:14px;background:#192536;color:#fff;box-shadow:0 0 0 1px rgb(255 255 255/.2),0 10px 30px rgb(10 16 26/.3)}
+.toast button{pointer-events:auto}.toast>span{flex:1;padding:8px 0}.toast button:not(.icon){color:#ecc983;font-weight:700;white-space:nowrap}
 
 /* PDF */
 .pdf{position:absolute;inset:0;overflow:auto;background:var(--zemin);padding:58px 0 90px}

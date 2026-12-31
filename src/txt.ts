@@ -11,7 +11,8 @@ const HEADING = /^(?:(?:\d+\.?|[IVXLC]+\.?|birinci|ikinci|üçüncü|dördüncü
 const isHeading = (p: string) => p.length < 70 && HEADING.test(p.toLocaleLowerCase('tr')) || /^[IVXLC]{1,6}\.?$/.test(p)
 
 export function splitText(text: string): { title: string; paras: string[] }[] {
-  const clean = text.replace(/\r\n?/g, '\n')
+  // Boşluk yığınları önce teke indirilir; yoksa aşağıdaki desenler dev dosyada kilitlenir.
+  const clean = text.replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n')
   // Boş satırla ayrılmışsa paragraf odur; değilse her satır bir paragraftır.
   const paras = ((clean.match(/\n\s*\n/g)?.length ?? 0) > clean.split('\n').length / 12 ? clean.split(/\n\s*\n/) : clean.split('\n'))
     .map(p => p.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean)
@@ -25,8 +26,12 @@ export function splitText(text: string): { title: string; paras: string[] }[] {
   return out
 }
 
-/** Düz metni EPUB'a çevirir; böylece işaretleme, arama ve sesli okuma aynı yoldan çalışır. */
-export function textToEpub(text: string, title: string): Blob {
+/**
+ * Düz metni EPUB'a çevirir; böylece işaretleme, arama ve sesli okuma aynı yoldan çalışır.
+ * Çıktı yalnızca metne bağlıdır: aynı dosyayı ekleyen iki cihazda birebir aynı kitap oluşur.
+ */
+export function textToEpub(text: string): Blob {
+  const title = 'Metin'
   const parts = splitText(text)
   const name = (i: number) => parts[i].title || (parts.length > 1 ? `${i + 1}. kısım` : title)
   const page = (i: number) => `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" lang="tr" xml:lang="tr"><head><title>${esc(name(i))}</title></head><body>${parts[i].title ? `<h2>${esc(parts[i].title)}</h2>` : ''}${parts[i].paras.map(p => `<p>${esc(p)}</p>`).join('')}</body></html>`
@@ -37,5 +42,5 @@ export function textToEpub(text: string, title: string): Blob {
     'nav.xhtml': strToU8(`<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>İçindekiler</title></head><body><nav epub:type="toc"><ol>${parts.map((_, i) => `<li><a href="b${i}.xhtml">${esc(name(i))}</a></li>`).join('')}</ol></nav></body></html>`),
   }
   parts.forEach((_, i) => { files[`b${i}.xhtml`] = strToU8(page(i)) })
-  return new Blob([zipSync(files) as BlobPart], { type: 'application/epub+zip' })
+  return new Blob([zipSync(files, { mtime: new Date(2000, 0, 1) }) as BlobPart], { type: 'application/epub+zip' })
 }

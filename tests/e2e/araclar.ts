@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { chromium, expect, type BrowserContext, type Frame, type Page } from '@playwright/test'
 import { strToU8, zipSync } from 'fflate'
 
@@ -18,8 +19,8 @@ export function epub({ title = 'Issız Ağaç', chapters = 5, paras = 30, extra 
 }
 
 /** Sıkıştırmasız, en küçük geçerli MOBI (sürüm 6). */
-export function mobi(title: string): Buffer {
-  const body = Buffer.from(`<html><head></head><body>${[1, 2, 3].map(b => `<h2>Bölüm ${b}</h2>${Array.from({ length: 20 }, (_, i) => `<p>${para(b, i + 1)}</p>`).join('')}`).join('<mbp:pagebreak/>')}</body></html>`)
+export function mobi(title: string, extra = ''): Buffer {
+  const body = Buffer.from(`<html><head></head><body>${extra}${[1, 2, 3].map(b => `<h2>Bölüm ${b}</h2>${Array.from({ length: 20 }, (_, i) => `<p>${para(b, i + 1)}</p>`).join('')}`).join('<mbp:pagebreak/>')}</body></html>`)
   const recs: Buffer[] = []
   for (let i = 0; i < body.length; i += 4096) recs.push(body.subarray(i, i + 4096))
   const rec = (t: number, s: string) => { const d = Buffer.from(s), h = Buffer.alloc(8); h.writeUInt32BE(t, 0); h.writeUInt32BE(d.length + 8, 4); return Buffer.concat([h, d]) }
@@ -55,6 +56,12 @@ export async function open(page: Page, title: string | RegExp) {
   await expect(page.locator('.bekle')).toHaveCount(0, { timeout: 15_000 })
   await page.waitForTimeout(900)
 }
+/** Telefonda kapanmış çubukları klavyeyle geri getirir. */
+export async function bars(page: Page) {
+  if (page.viewportSize()!.width >= 1000 || await page.locator('.okuma.acik').count()) return
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.okuma.acik')).toHaveCount(1)
+}
 export const bookFrame = (page: Page): Frame => page.frames().filter(f => f !== page.mainFrame()).at(-1)!
 export const pos = async (page: Page) => page.evaluate(() => new Promise<any>(ok => {
   const r = indexedDB.open('kitaplarim')
@@ -76,12 +83,15 @@ export async function select(page: Page) {
   })
 }
 
+export const gitSha = (b: Buffer) => createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex')
+
 export class FakeGitHub {
   files = new Map<string, { sha: string; body: Buffer }>()
   isPrivate = true
   /** Yavaş bağlantı taklidi (ms). */
   delay = 0
-  n = 0
+  /** Her istek için: sayı verirse o yanıt, 'asili' ise hiç yanıt gelmez. */
+  boz: (method: string, key: string) => number | 'asili' | undefined = () => undefined
   log: string[] = []
   async attach(ctx: BrowserContext) {
     await ctx.route('https://api.github.com/**', async route => {
@@ -92,6 +102,9 @@ export class FakeGitHub {
       if (req.headers().authorization !== 'Bearer deneme') return json(401, {})
       const path = new URL(req.url()).pathname.replace('/repos/ben/veri', '')
       this.log.push(`${req.method()} ${path}`)
+      const bozuk = this.boz(req.method(), path)
+      if (bozuk === 'asili') return
+      if (bozuk) return json(bozuk, {})
       if (path === '') return json(200, { private: this.isPrivate, permissions: { push: true } })
       const key = decodeURIComponent(path.replace('/contents/', ''))
       const f = this.files.get(key)
@@ -103,8 +116,8 @@ export class FakeGitHub {
       const b = JSON.parse(req.postData() ?? '{}')
       if (f && b.sha !== f.sha) return json(409, {})
       if (req.method() === 'DELETE') { this.files.delete(key); return json(200, {}) }
-      const sha = `s${++this.n}`
-      this.files.set(key, { sha, body: Buffer.from(b.content, 'base64') })
+      const body = Buffer.from(b.content, 'base64'), sha = gitSha(body)
+      this.files.set(key, { sha, body })
       return json(200, { content: { sha } })
     })
   }

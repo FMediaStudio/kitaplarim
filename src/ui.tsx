@@ -1,18 +1,19 @@
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Icon } from './icons'
 
-export function Sheet({ title, onClose, children, className = '' }: { title: string; onClose(): void; children: ReactNode; className?: string }) {
+export function Sheet({ title, onClose, children, className = '', modal }: { title: string; onClose(): void; children: ReactNode; className?: string; modal?: boolean }) {
   const ref = useRef<HTMLElement>(null)
+  const [before] = useState(() => document.activeElement as HTMLElement | null) // alanlar odaklanmadan önce okunur
   const close = useRef(onClose)
   close.current = onClose
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null
-    ref.current?.focus({ preventScroll: true })
+    // İçeride kendiliğinden odaklanan bir alan varsa odak ondan alınmaz.
+    if (!ref.current?.contains(document.activeElement)) ref.current?.focus({ preventScroll: true })
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close.current() } }
     document.addEventListener('keydown', key, true)
     return () => { document.removeEventListener('keydown', key, true); before?.focus?.({ preventScroll: true }) }
   }, [])
-  return <section ref={ref} className={`sheet ${className}`} role="dialog" aria-label={title} tabIndex={-1}>
+  return <section ref={ref} className={`sheet ${className}`} role="dialog" aria-modal={modal} aria-label={title} tabIndex={-1}>
     <header><h2>{title}</h2><button type="button" className="icon" aria-label="Kapat" onClick={onClose}><Icon name="close" /></button></header>
     {children}
   </section>

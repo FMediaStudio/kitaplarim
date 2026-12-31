@@ -1,12 +1,16 @@
 import * as db from './db'
-import { decide, mergeNewest, parsePositions, parseRecord, type DevicePositions, type DeviceRecord } from './merge'
-import type { Book, RemotePosition, SyncConfig } from './types'
+import { gitSha } from './hash'
+import { parsePositions, parseRecord, settle, type DevicePositions, type DeviceRecord } from './merge'
+import type { Book, Mark, RemotePosition, SyncConfig } from './types'
 
 const API = 'https://api.github.com'
 const MAX_FILE = 100 * 1024 * 1024
 const AUTO_DOWNLOAD = 30 * 1024 * 1024
 
-export class SyncError extends Error {}
+export class SyncError extends Error {
+  /** Kullanıcı bir şey yapmadan düzelmeyecekse yeniden denenmez. */
+  constructor(message: string, readonly retry = true) { super(message) }
+}
 
 export type SyncState =
   | { kind: 'kapali' } | { kind: 'calisiyor' } | { kind: 'tamam'; at: number } | { kind: 'cevrimdisi' } | { kind: 'hata'; message: string }
@@ -17,7 +21,7 @@ const setState = (s: SyncState) => { state = s; listeners.forEach(f => f()) }
 export const getState = () => state
 export const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f) } }
 
-export const loadConfig = () => db.getKV<SyncConfig>('sync')
+export const loadConfig = async () => { const c = await db.getKV<SyncConfig>('sync'); return c && { ...c, deviceId: db.me } }
 export const parseRepo = (s: string) => {
   const m = s.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '').match(/^([\w.-]+)\/([\w.-]+)$/)
   return m ? `${m[1]}/${m[2]}` : null
@@ -30,12 +34,13 @@ const toBase64 = (b: Blob) => new Promise<string>((ok, no) => {
   r.readAsDataURL(b)
 })
 
-async function call(cfg: SyncConfig, path: string, init: RequestInit = {}, accept = 'application/vnd.github+json') {
+/** bytes: gidecek veya gelecek dosyanın boyu; yanıt gelmezse süre ona göre dolar. */
+async function call(cfg: SyncConfig, path: string, init: RequestInit = {}, accept = 'application/vnd.github+json', bytes = 0) {
   const res = await fetch(`${API}/repos/${cfg.repo}${path}`, {
-    cache: 'no-store', ...init,
+    cache: 'no-store', signal: AbortSignal.timeout(30_000 + bytes / 20), ...init,
     headers: { Accept: accept, Authorization: `Bearer ${cfg.token}`, 'X-GitHub-Api-Version': '2022-11-28' },
   })
-  if (res.status === 401) throw new SyncError('Erişim anahtarı geçersiz veya süresi dolmuş. Eşitleme ayarından yenisini gir.')
+  if (res.status === 401) throw new SyncError('Erişim anahtarı geçersiz veya süresi dolmuş. Eşitleme ayarından yenisini gir.', false)
   if (res.status === 403 || res.status === 429) throw new SyncError('GitHub isteği reddetti. Anahtarın "Contents: Read and write" izni olduğundan emin ol veya biraz sonra yeniden dene.')
   return res
 }
@@ -53,7 +58,7 @@ async function list(cfg: SyncConfig, dir: string): Promise<Map<string, string>> 
 async function put(cfg: SyncConfig, path: string, body: Blob, message: string, sha?: string): Promise<string> {
   const content = await toBase64(body)
   for (let i = 0; ; i++) {
-    const res = await call(cfg, `/contents/${path}`, { method: 'PUT', body: JSON.stringify({ message, content, sha }) })
+    const res = await call(cfg, `/contents/${path}`, { method: 'PUT', body: JSON.stringify({ message, content, sha }) }, undefined, content.length)
     if (res.ok) return (await res.json()).content.sha
     // Başka bir cihaz aynı anda yazdıysa güncel sürümü öğrenip yeniden denenir.
     if ((res.status !== 409 && res.status !== 422) || i >= 4) throw fail(res, 'Kaydedilemedi')
@@ -75,7 +80,7 @@ export async function verify(cfg: SyncConfig) {
 export async function connect(cfg: SyncConfig) {
   await verify(cfg)
   const old = await loadConfig()
-  if (old?.repo !== cfg.repo) for (const k of ['shas', 'uzakKonum', 'gonderilen']) await db.setKV(k, {})
+  if (old?.repo !== cfg.repo) for (const k of ['shas', 'uzakYer', 'gonderilen']) await db.setKV(k, {})
   await db.setKV('sync', cfg)
   await sync()
 }
@@ -84,46 +89,48 @@ export async function disconnect() {
   setState({ kind: 'kapali' })
 }
 
-export const remotePosition = async (bookId: string) =>
-  ((await db.getKV<Record<string, RemotePosition>>('uzakKonum')) ?? {})[bookId]
+/** Kitap → cihaz → o cihazda kalınan yer. */
+type Places = Record<string, Record<string, RemotePosition>>
+const places = async () => await db.getKV<Places>('uzakYer') ?? {}
+export const remotePositions = async (bookId: string) => Object.values((await places())[bookId] ?? {})
 
 const filePath = (b: Book) => `${b.id}.${b.format}`
 
 async function pull(cfg: SyncConfig, files: Map<string, string>) {
-  const shas = (await db.getKV<Record<string, string>>('shas')) ?? {}
-  const remote = (await db.getKV<Record<string, RemotePosition>>('uzakKonum')) ?? {}
-  const mine = [`${cfg.deviceId}.kayit.json`, `${cfg.deviceId}.konum.json`]
-  const fresh = [...files].filter(([n, sha]) => !mine.includes(n) && n.endsWith('.json') && shas[n] !== sha)
+  const stored = await db.getKV<Places>('uzakYer'), remote = stored ?? {}
+  const shas = stored ? await db.getKV<Record<string, string>>('shas') ?? {} : {}
+  const sent = await db.getKV<Record<string, string>>('gonderilen') ?? {}
+  // Kendi dosyası yalnızca bu cihaz onu daha önce yazmadıysa okunur (veriler silinip yeniden bağlanıldıysa).
+  const fresh = [...files].filter(([n, sha]) => /^[a-f0-9]{8}\.(kayit|konum)\.json$/.test(n) && !sent[n] && shas[n] !== sha)
   const got = await Promise.all(fresh.map(async ([name, sha]) => {
-    const res = await call(cfg, `/contents/kayitlar/${name}`, {}, 'application/vnd.github.raw+json')
+    const res = await call(cfg, `/contents/kayitlar/${name}`, {}, 'application/vnd.github.raw+json', 2e6)
+    if (res.status === 404) return null // bu arada silinmiş olabilir
     if (!res.ok) throw fail(res, 'Diğer cihazın kaydı okunamadı')
     let data: unknown = null
     try { data = JSON.parse(await res.text()) } catch { /* bozuk dosya atlanır */ }
     return { name, sha, data }
   }))
-  for (const { name, sha, data } of got) {
-    if (name.endsWith('.konum.json')) {
-      for (const [id, p] of Object.entries(parsePositions(data)))
-        if (!remote[id] || p.at > remote[id].at) remote[id] = p
+  if (!got.length && stored) return
+  const books: Book[] = [], marks: Mark[] = []
+  for (const g of got) {
+    if (!g) continue
+    const device = g.name.slice(0, 8)
+    if (g.name.endsWith('.konum.json')) {
+      for (const p of Object.values(remote)) delete p[device]
+      for (const [id, p] of Object.entries(parsePositions(g.data))) (remote[id] ??= {})[device] = p
     } else {
-      const rec = parseRecord(data)
-      if (rec) {
-        for (const b of mergeNewest(await db.allBooks(), rec.books)) {
-          await db.putBook(b)
-          if (b.deleted) await db.removeLocalFiles(b.id)
-        }
-        for (const m of mergeNewest(await db.allMarks(), rec.marks)) await db.putMark(m)
-      }
+      const rec = parseRecord(g.data)
+      if (rec) { books.push(...rec.books); marks.push(...rec.marks) }
     }
-    shas[name] = sha
+    shas[g.name] = g.sha
   }
-  await db.setKV('uzakKonum', remote)
+  await db.applyRemote(books, marks)
+  await db.setKV('uzakYer', remote)
   await db.setKV('shas', shas)
 }
 
 async function push(cfg: SyncConfig, files: Map<string, string>, openBook: string | null) {
-  const sent = (await db.getKV<Record<string, string>>('gonderilen')) ?? {}
-  const remote = (await db.getKV<Record<string, RemotePosition>>('uzakKonum')) ?? {}
+  const sent = await db.getKV<Record<string, string>>('gonderilen') ?? {}
   const write = async (name: string, data: unknown) => {
     const text = JSON.stringify(data)
     if (sent[name] === text && files.has(name)) return
@@ -135,47 +142,51 @@ async function push(cfg: SyncConfig, files: Map<string, string>, openBook: strin
   const record: DeviceRecord = { v: 1, device: cfg.deviceName, books: (await db.allBooks()).sort(byId), marks: (await db.allMarks()).sort(byId) }
   if (record.books.length || record.marks.length) await write(`${cfg.deviceId}.kayit.json`, record)
 
-  // Diğer cihazda daha yeni bir yer varsa ve burada okunmadıysa sessizce alınır; açık kitabı okuma ekranı yönetir.
-  for (const [id, r] of Object.entries(remote)) {
-    if (id === openBook || (await db.getBook(id))?.deleted) continue
-    if (decide(await db.getPosition(id), r) === 'al')
-      await db.putPosition({ bookId: id, loc: r.loc, fraction: r.fraction, label: r.label, at: r.at, base: r.at })
+  // Diğer cihaz buradaki yeri görüp ilerlettiyse sessizce alınır; açık kitabı okuma ekranı yönetir.
+  const live = new Set(record.books.filter(b => !b.deleted).map(b => b.id))
+  for (const [id, r] of Object.entries(await places())) {
+    if (id === openBook || !live.has(id)) continue
+    const mine = await db.getPosition(id), d = settle(mine, Object.values(r), db.me)
+    if (d.take) await db.takePlace(id, d.take)
+    else if (d.seen && mine) await db.putPosition({ ...mine, seen: d.seen })
   }
-  const all = (await db.allPositions()).sort((a, b) => a.bookId < b.bookId ? -1 : 1)
-  if (!all.length) return
+  const all = (await db.allPositions()).filter(p => live.has(p.bookId)).sort((a, b) => a.bookId < b.bookId ? -1 : 1)
+  if (!all.length && !files.has(`${cfg.deviceId}.konum.json`)) return
   const out: DevicePositions = { v: 1, device: cfg.deviceName, positions: {} }
-  for (const p of all) out.positions[p.bookId] = { loc: p.loc, fraction: p.fraction, label: p.label, at: p.at }
+  for (const p of all) out.positions[p.bookId] = { loc: p.loc, fraction: p.fraction, label: p.label, at: p.at, by: p.by, seen: p.seen }
   await write(`${cfg.deviceId}.konum.json`, out)
-  for (const p of all) {
-    const now = await db.getPosition(p.bookId)
-    if (now && now.base < p.at && decide(now, remote[p.bookId]) === 'kal') await db.putPosition({ ...now, base: p.at })
-  }
 }
 
 async function pushFiles(cfg: SyncConfig) {
   const books = await db.allBooks()
   if (!books.length) return
-  const there = await list(cfg, 'kitaplar')
-  const local = new Set(await db.fileIds())
+  const there = await list(cfg, 'kitaplar'), local = new Set(await db.fileIds())
+  // Bir kitaptaki sorun diğerlerini durdurmaz; hata en sonda bildirilir.
+  let error: unknown
+  const each = async (f: () => Promise<unknown>) => { try { await f() } catch (e) { if (e instanceof SyncError && !e.retry) throw e; error ??= e } }
   for (const b of books) {
     const name = filePath(b), sha = there.get(name)
     if (b.deleted && sha)
-      await call(cfg, `/contents/kitaplar/${name}`, { method: 'DELETE', body: JSON.stringify({ message: 'Kitap silindi', sha }) })
+      await each(() => call(cfg, `/contents/kitaplar/${name}`, { method: 'DELETE', body: JSON.stringify({ message: 'Kitap silindi', sha }) }))
     else if (!b.deleted && !sha && local.has(b.id) && b.size <= MAX_FILE)
-      await put(cfg, `kitaplar/${name}`, (await db.getFile(b.id))!, 'Kitap eklendi')
+      await each(async () => put(cfg, `kitaplar/${name}`, (await db.getFile(b.id))!, 'Kitap eklendi'))
   }
-  for (const b of books)
-    if (!b.deleted && !local.has(b.id) && there.has(filePath(b)) && b.size <= AUTO_DOWNLOAD) await download(b)
+  for (const b of books) {
+    const sha = there.get(filePath(b))
+    if (!b.deleted && !local.has(b.id) && sha && b.size <= AUTO_DOWNLOAD) await each(() => download(b, sha))
+  }
+  if (error) throw error
 }
 
-export async function download(b: Book) {
+export async function download(b: Book, sha?: string) {
   const cfg = await loadConfig()
   if (!cfg) throw new SyncError('Bu kitabın dosyası bu cihazda yok. Eşitlemeyi aç veya kitabı yeniden ekle.')
-  const res = await call(cfg, `/contents/kitaplar/${filePath(b)}`, {}, 'application/vnd.github.raw+json')
-  if (res.status === 404) throw new SyncError('Kitabın dosyası depoda yok. Eklediğin cihazda uygulamayı açıp eşitlenmesini bekle.')
+  sha ??= (await list(cfg, 'kitaplar')).get(filePath(b))
+  const res = sha && await call(cfg, `/contents/kitaplar/${filePath(b)}`, {}, 'application/vnd.github.raw+json', b.size)
+  if (!res || res.status === 404) throw new SyncError('Kitabın dosyası depoda yok. Eklediğin cihazda uygulamayı açıp eşitlenmesini bekle.')
   if (!res.ok) throw fail(res, 'Kitap indirilemedi')
   const file = await res.blob()
-  if (file.size !== b.size) throw new SyncError('Kitap eksik indi. Bağlantını kontrol edip yeniden dene.')
+  if (await gitSha(file) !== sha) throw new SyncError('Kitap eksik indi. Bağlantını kontrol edip yeniden dene.')
   await db.putFile(b.id, file)
 }
 
@@ -183,12 +194,13 @@ let openBook: string | null = null
 export const setOpenBook = (id: string | null) => { openBook = id }
 
 let running: Promise<void> | null = null
-let again = false
+let again = false, failures = 0
 
 /** Aynı anda tek eşitleme çalışır; bu sırada gelen istek bir sonrakine bırakılır. */
 export function sync(): Promise<void> {
   if (running) { again = true; return running }
-  running = (async () => {
+  const alone = (f: () => Promise<void>) => navigator.locks ? navigator.locks.request('esitleme', f).then(() => {}) : f() // iki sekme aynı anda yazmasın
+  running = alone(async () => {
     do {
       again = false
       const cfg = await loadConfig()
@@ -202,13 +214,15 @@ export function sync(): Promise<void> {
         // Kaldığın yer hazır; büyük dosyalar arkadan gelebilir.
         listeners.forEach(f => f())
         await pushFiles(cfg)
+        failures = 0
         setState({ kind: 'tamam', at: Date.now() })
       } catch (e) {
+        if (!(e instanceof SyncError) || e.retry) syncSoon(Math.min(15, 2 ** failures++) * 60_000)
         setState(e instanceof SyncError ? { kind: 'hata', message: e.message } : navigator.onLine
           ? { kind: 'hata', message: 'GitHub’a ulaşılamadı. Bağlantını kontrol et.' } : { kind: 'cevrimdisi' })
       }
     } while (again)
-  })().finally(() => { running = null })
+  }).finally(() => { running = null })
   return running
 }
 

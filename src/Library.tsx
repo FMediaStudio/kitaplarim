@@ -2,12 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import * as db from './db'
 import { ACCEPT, ensureCover, ImportError, importFile } from './importBook'
 import { Icon } from './icons'
+import { useBackCloses } from './nav'
 import * as sync from './sync'
 import type { Book, Position, Settings } from './types'
 import { ago, notify, Sheet } from './ui'
 
 const fold = (s: string) => s.toLocaleLowerCase('tr')
 const status = (p?: Position) => !p || p.fraction < .001 ? 'Yeni' : p.fraction > .985 ? 'Bitti' : `%${Math.max(1, Math.round(p.fraction * 100))}`
+
+const fileSize = (n: number) => n < 1e5 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} MB`
 
 function Cover({ book }: { book: Book }) {
   const [src, setSrc] = useState('')
@@ -16,7 +19,7 @@ function Cover({ book }: { book: Book }) {
     const load = async () => {
       await ensureCover(book).catch(() => {})
       const c = await db.getCover(book.id)
-      if (c && alive) { url = URL.createObjectURL(c); setSrc(url) }
+      if (c?.size && alive) { url = URL.createObjectURL(c); setSrc(url) }
     }
     load()
     return () => { alive = false; if (url) URL.revokeObjectURL(url) }
@@ -41,6 +44,7 @@ export function Library({ settings, update }: { settings: Settings; update(p: Pa
   const [menu, setMenu] = useState<Book | null>(null)
   const [drag, setDrag] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  useBackCloses(!!menu, () => setMenu(null))
 
   const refresh = useCallback(async () => {
     const [b, p, f] = await Promise.all([db.allBooks(), db.allPositions(), db.fileIds()])
@@ -83,13 +87,13 @@ export function Library({ settings, update }: { settings: Settings; update(p: Pa
   const remove = async (b: Book) => { setMenu(null); await db.deleteBook(b.id); notify(`"${b.title}" silindi`); sync.sync() }
 
   return <div className={`kitaplik ${drag ? 'surukle' : ''}`}>
-    <header className="kbas"><h1>Kitaplarım</h1>
+    <header className="kbas" inert={!!menu}><h1>Kitaplarım</h1>
       <div className="secim" role="group" aria-label="Görünüm">
         <button type="button" className="icon" aria-label="Liste görünümü" aria-pressed={settings.view === 'liste'} onClick={() => update({ view: 'liste' })}><Icon name="list" /></button>
         <button type="button" className="icon" aria-label="Kapak görünümü" aria-pressed={settings.view === 'kapak'} onClick={() => update({ view: 'kapak' })}><Icon name="grid" /></button>
       </div></header>
     {searching && <input className="arama" type="search" autoFocus aria-label="Kitap veya yazar ara" placeholder="Kitap veya yazar ara" value={query} onChange={e => setQuery(e.target.value)} />}
-    <main>
+    <main inert={!!menu}>
       {books && !books.length && <div className="bos"><h2>Henüz kitabın yok</h2><p>EPUB, PDF, MOBI, AZW3, FB2 veya TXT dosyası ekle. Bilgisayarda dosyayı bu pencereye sürükleyebilirsin.</p></div>}
       {!!books?.length && !shown.length && <div className="bos"><h2>“{query}” bulunamadı</h2><p>Başka bir ad veya yazar dene.</p></div>}
       <ul className={settings.view}>{shown.map((b, i) => {
@@ -105,7 +109,7 @@ export function Library({ settings, update }: { settings: Settings; update(p: Pa
         </li>
       })}</ul>
     </main>
-    <footer>
+    <footer inert={!!menu}>
       {busy ? <p className="esit" role="status">{busy}</p> : <SyncLine />}
       <div className="ikili">
         <button type="button" className="cerceve" onClick={() => { setSearching(!searching); setQuery('') }}>{searching ? 'Aramayı kapat' : 'Ara'}</button>
@@ -113,8 +117,8 @@ export function Library({ settings, update }: { settings: Settings; update(p: Pa
       </div>
       <input ref={input} type="file" multiple accept={ACCEPT} hidden data-testid="dosya" onChange={e => { add([...e.target.files ?? []]); e.target.value = '' }} />
     </footer>
-    {menu && <><div className="perde" onClick={() => setMenu(null)} /><Sheet title={menu.title} onClose={() => setMenu(null)}>
-      <p className="soluk">{[menu.author, menu.format.toUpperCase(), `${(menu.size / 1048576).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} MB`].filter(Boolean).join(', ')}</p>
+    {menu && <><div className="perde" onClick={() => setMenu(null)} /><Sheet modal title={menu.title} onClose={() => setMenu(null)}>
+      <p className="soluk">{[menu.author, menu.format.toUpperCase(), fileSize(menu.size)].filter(Boolean).join(', ')}</p>
       <p>Silersen kitap, notları ve kaldığın yer eşitlenen tüm cihazlardan kalkar.</p>
       <div className="ikili"><button type="button" className="cerceve" onClick={() => setMenu(null)}>Vazgeç</button><button type="button" className="sil" onClick={() => remove(menu)}>Kitabı sil</button></div>
     </Sheet></>}

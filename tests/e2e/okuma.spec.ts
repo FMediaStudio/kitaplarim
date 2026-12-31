@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { add, bookFrame, connect, epub, FakeGitHub, fakeVoice, mobi, open, pdf, pos, select } from './araclar'
+import { add, bars, bookFrame, connect, epub, FakeGitHub, fakeVoice, mobi, open, pdf, pos, select } from './araclar'
 
 const phone = (p: Page) => p.viewportSize()!.width < 1000
 const errors: string[] = []
@@ -18,6 +18,7 @@ test('kitap eklenir, okunur ve kaldığı yerden açılır', async ({ page }) =>
   await page.waitForTimeout(900)
   const a = await pos(page)
   expect(a.fraction).toBeGreaterThan(0)
+  await bars(page)
   await page.getByRole('link', { name: /Kitaplarım/ }).click()
   await expect(page.getByRole('link', { name: /Issız Ağaç/ })).toContainText('%')
   await open(page, /Issız Ağaç/)
@@ -125,6 +126,7 @@ test('ayarlar uygulanır ve yeri bozmaz', async ({ page }) => {
   await open(page, /Issız Ağaç/)
   await page.keyboard.press('ArrowRight'); await page.waitForTimeout(1200)
   const a = await pos(page)
+  await bars(page)
   await tool(page, 'Yazı').click()
   await tool(page, 'Gece').click()
   await page.getByLabel('Yazı boyutu').fill('28')
@@ -210,6 +212,8 @@ test('dokunma ve fareyle seçim', async ({ page }) => {
     await expect(page.locator('.okuma')).toHaveClass(/acik/)
     await tap(.5); await expect(page.locator('.okuma')).not.toHaveClass(/acik/)
     await tap(.5); await expect(page.locator('.okuma')).toHaveClass(/acik/)
+    await tap(.95); await expect(page.locator('.okuma')).not.toHaveClass(/acik/) // ilk dokunuş yalnızca çubukları kapatır
+    expect(await pos(page)).toBeUndefined()
   }
   await tap(.95)
   const one = (await pos(page)).fraction
@@ -256,7 +260,7 @@ test('iki cihaz arasında kitap, not ve kaldığın yer eşitlenir', async ({ br
   await expect(page.getByText('Son eşitleme', { exact: false })).toBeVisible()
   expect([...gh.files.keys()].some(k => /^kitaplar\/[a-f0-9]{16}\.epub$/.test(k))).toBe(true)
 
-  const ctx2 = await browser.newContext({ ...info.project.use as object, baseURL: 'http://localhost:4173', serviceWorkers: 'block' })
+  const ctx2 = await browser.newContext({ ...info.project.use as object, baseURL: info.project.use.baseURL, serviceWorkers: 'block' })
   await gh.attach(ctx2)
   const p2 = await ctx2.newPage()
   await connect(p2, 'Telefon')
@@ -305,6 +309,7 @@ test('iki cihaz arasında kitap, not ve kaldığın yer eşitlenir', async ({ br
   await page.getByRole('button', { name: /seçenekleri/ }).click()
   await page.getByRole('button', { name: 'Kitabı sil' }).click()
   await expect.poll(() => [...gh.files.keys()].filter(k => k.startsWith('kitaplar/')).length).toBe(0)
+  await bars(p2)
   await p2.getByRole('link', { name: /Kitaplarım/ }).click()
   await expect(p2.getByText('Henüz kitabın yok')).toBeVisible()
   await ctx2.close()
@@ -316,7 +321,7 @@ test('yavaş bağlantıda gelen yer, burada okunmuş sayılmaz', async ({ page, 
   await add(page, 'a.epub', epub(), /Issız Ağaç/)
   await connect(page, 'Bir')
   await expect(page.getByText('Son eşitleme', { exact: false })).toBeVisible()
-  const c2 = await browser.newContext({ ...info.project.use as object, viewport: { width: 700, height: 900 }, baseURL: 'http://localhost:4173', serviceWorkers: 'block' })
+  const c2 = await browser.newContext({ ...info.project.use as object, viewport: { width: 700, height: 900 }, baseURL: info.project.use.baseURL, serviceWorkers: 'block' })
   await gh.attach(c2)
   const p2 = await c2.newPage()
   await connect(p2, 'İki')
@@ -342,7 +347,7 @@ test('yavaş bağlantıda gelen yer, burada okunmuş sayılmaz', async ({ page, 
   await c2.close()
 })
 
-test('yarım inen kitap kaydedilmez, sonra yeniden iner', async ({ page, browser }) => {
+test('yarım inen kitap kaydedilmez, sonra yeniden iner', async ({ page, browser }, info) => {
   const gh = new FakeGitHub()
   await gh.attach(page.context())
   await add(page, 'a.epub', epub(), /Issız Ağaç/)
@@ -350,7 +355,7 @@ test('yarım inen kitap kaydedilmez, sonra yeniden iner', async ({ page, browser
   await expect(page.getByText('Son eşitleme', { exact: false })).toBeVisible()
   const key = [...gh.files.keys()].find(k => k.startsWith('kitaplar/'))!, tam = gh.files.get(key)!.body
   gh.files.get(key)!.body = tam.subarray(0, 500)
-  const c2 = await browser.newContext({ baseURL: 'http://localhost:4173', serviceWorkers: 'block' })
+  const c2 = await browser.newContext({ baseURL: info.project.use.baseURL, serviceWorkers: 'block' })
   await gh.attach(c2)
   const p2 = await c2.newPage()
   await connect(p2, 'İki')
