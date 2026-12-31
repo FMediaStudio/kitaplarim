@@ -1,0 +1,93 @@
+import { useEffect, useRef, useState } from 'react'
+import { markColors, type Engine } from './engine/types'
+import { Icon } from './icons'
+import type { Mark, MarkColor, SearchHit, Settings, Theme, TocItem } from './types'
+import { Sheet } from './ui'
+
+const colorNames: Record<MarkColor, string> = { altin: 'Altın', mavi: 'Mavi', pembe: 'Pembe' }
+
+export function Toc({ items, current, onGo }: { items: TocItem[]; current?: string; onGo(href: string): void }) {
+  const ref = useRef<HTMLUListElement>(null)
+  useEffect(() => { ref.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }) }, [current])
+  if (!items.length) return <p className="soluk toc">Bu kitabın içindekiler listesi yok.</p>
+  return <ul className="toc" ref={ref}>{items.map((t, i) => <li key={i}><button type="button" aria-current={t.href === current ? 'true' : undefined} style={{ paddingLeft: 8 + t.depth * 16 }} onClick={() => onGo(t.href)}>{t.label}</button></li>)}</ul>
+}
+
+export function Notes({ marks, onGo, onSave, onDelete, onExport }: { marks: Mark[]; onGo(m: Mark): void; onSave(m: Mark, note: string): void; onDelete(m: Mark): void; onExport(): void }) {
+  const [edit, setEdit] = useState<string | null>(null)
+  const [text, setText] = useState('')
+  if (!marks.length) return <p className="soluk">Henüz not yok. Kitapta bir cümleyi seçince altını çizebilir ve not ekleyebilirsin.</p>
+  return <><ul className="notlar">{marks.map(m => <li key={m.id}>
+    <button type="button" className="alinti" onClick={() => onGo(m)}>{m.kind === 'bookmark' ? <><Icon name="bookmark" size={18} fill /> Yer imi</> : <span style={{ textDecorationColor: markColors[m.color] }}>{m.text}</span>}</button>
+    {edit === m.id ? <form onSubmit={e => { e.preventDefault(); onSave(m, text.trim()); setEdit(null) }}><textarea aria-label="Not" autoFocus value={text} onChange={e => setText(e.target.value)} /><button className="dolu" type="submit">Notu kaydet</button></form> : m.note && <p className="notu">{m.note}</p>}
+    <div className="satir"><span className="soluk">{[m.label, `%${Math.round(m.fraction * 100)}`].filter(Boolean).join(', ')}</span>
+      {edit !== m.id && <button type="button" onClick={() => { setText(m.note); setEdit(m.id) }}>{m.note ? 'Düzenle' : 'Not ekle'}</button>}
+      <button type="button" className="icon" aria-label="Sil" onClick={() => onDelete(m)}><Icon name="trash" size={18} /></button></div>
+  </li>)}</ul><button type="button" className="cerceve tam" onClick={onExport}><Icon name="share" size={20} />Notları dışa aktar</button></>
+}
+
+export function MarkSheet({ mark, writing, onColor, onNote, onSaveNote, onListen, onCopy, onDelete, onClose }: {
+  mark: Mark | null; writing: boolean; onColor(c: MarkColor): void; onNote(): void; onSaveNote(t: string): void; onListen(): void; onCopy(): void; onDelete(): void; onClose(): void
+}) {
+  const [text, setText] = useState(mark?.note ?? '')
+  if (mark && writing) return <Sheet title="Notun" onClose={onClose}><p className="alintim" style={{ textDecorationColor: markColors[mark.color] }}>{mark.text}</p>
+    <textarea aria-label="Notun" autoFocus value={text} onChange={e => setText(e.target.value)} placeholder="Bu cümle hakkında ne düşünüyorsun?" /><button type="button" className="dolu tam" onClick={() => onSaveNote(text.trim())}>Notu kaydet</button></Sheet>
+  return <section className="sheet isaret" role="dialog" aria-label={mark ? 'Çizgiyi düzenle' : 'Seçilen metin'}>
+    <header><h2>{mark ? 'Çizgi rengi' : 'Altını çiz'}</h2><div className="renkler">{(Object.keys(colorNames) as MarkColor[]).map(c =>
+      <button type="button" key={c} className="icon" aria-label={`${colorNames[c]} ile çiz`} aria-pressed={mark?.color === c} onClick={() => onColor(c)}><i style={{ background: markColors[c] }} /></button>)}</div>
+      <button type="button" className="icon" aria-label="Kapat" onClick={onClose}><Icon name="close" /></button></header>
+    {mark?.note && <p className="notu">{mark.note}</p>}
+    <div className="islemler"><button type="button" onClick={onNote}><Icon name="note" />{mark?.note ? 'Notu düzenle' : 'Not ekle'}</button><button type="button" onClick={onListen}><Icon name="listen" />Dinle</button>
+      {mark ? <button type="button" onClick={onDelete}><Icon name="trash" />Çizgiyi sil</button> : <button type="button" onClick={onCopy}><Icon name="copy" />Kopyala</button>}</div>
+  </section>
+}
+
+export function Search({ engine, onGo, onClose }: { engine: Engine; onGo(loc: string): void; onClose(): void }) {
+  const [q, setQ] = useState(''), [hits, setHits] = useState<SearchHit[]>([]), [state, setState] = useState<'bos' | 'araniyor' | 'bitti'>('bos')
+  const stop = useRef<AbortController | null>(null)
+  useEffect(() => () => stop.current?.abort(), [])
+  const run = async () => {
+    stop.current?.abort()
+    const query = q.trim()
+    if (query.length < 2) return
+    const c = stop.current = new AbortController(), found: SearchHit[] = []
+    setHits([]); setState('araniyor')
+    let shown = 0
+    for await (const h of engine.search(query, c.signal)) {
+      if (c.signal.aborted) return
+      found.push(h)
+      if (performance.now() - shown > 200) { shown = performance.now(); setHits([...found]) }
+      if (found.length >= 300) break
+    }
+    if (c.signal.aborted) return
+    setHits(found); setState('bitti')
+  }
+  return <Sheet title="Kitapta ara" className="uzun" onClose={onClose}>
+    <form className="araform" onSubmit={e => { e.preventDefault(); run() }}><input type="search" autoFocus aria-label="Aranacak metin" value={q} onChange={e => setQ(e.target.value)} placeholder="En az iki harf yaz" /><button type="submit" className="dolu">Ara</button></form>
+    <p className="soluk" role="status">{state === 'araniyor' ? `Aranıyor… ${hits.length || ''}` : state === 'bitti' ? hits.length ? `${hits.length}${hits.length >= 300 ? '+' : ''} sonuç` : 'Sonuç yok. Kelimenin bir bölümünü yazmayı dene.' : ''}</p>
+    <ul className="sonuclar">{hits.map((h, i) => <li key={i}><button type="button" onClick={() => onGo(h.loc)}>{h.pre}<b>{h.match}</b>{h.post}{h.label && <span className="soluk">{h.label}</span>}</button></li>)}</ul>
+  </Sheet>
+}
+
+function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange(v: T): void }) {
+  return <fieldset><legend>{label}</legend><div className="bolmeli">{options.map(([v, t]) => <button type="button" key={v} aria-pressed={v === value} onClick={() => onChange(v)}>{t}</button>)}</div></fieldset>
+}
+
+export function StyleSheet({ pdf, settings: s, update, onClose }: { pdf: boolean; settings: Settings; update(p: Partial<Settings>): void; onClose(): void }) {
+  return <Sheet title="Yazı ayarları" onClose={onClose}>
+    {pdf ? <label className="kaydir"><span aria-hidden="true">−</span><input type="range" aria-label="Yakınlaştırma" min={.5} max={3} step={.1} value={s.zoom} onChange={e => update({ zoom: +e.target.value })} /><span>%{Math.round(s.zoom * 100)}</span></label>
+      : <><label className="kaydir"><span aria-hidden="true">A</span><input type="range" aria-label="Yazı boyutu" min={14} max={36} value={s.size} onChange={e => update({ size: +e.target.value })} /><span className="buyuk" aria-hidden="true">A</span></label>
+        <Choice label="Yazı tipi" value={s.font} options={[['atkinson', 'Atkinson'], ['literata', 'Literata'], ['kitap', 'Kitabınki']]} onChange={font => update({ font })} />
+        <Choice label="Satır aralığı" value={s.line} options={[['dar', 'Dar'], ['orta', 'Orta'], ['genis', 'Geniş']]} onChange={line => update({ line })} />
+        <Choice label="Okuma şekli" value={s.flow} options={[['sayfa', 'Sayfa çevir'], ['kaydir', 'Kaydır']]} onChange={flow => update({ flow })} /></>}
+    <fieldset><legend>Tema</legend><div className="bolmeli temalar">{([['beyaz', 'Beyaz'], ['sepya', 'Sepya'], ['gri', 'Gri'], ['gece', 'Gece']] as [Theme, string][]).map(([v, t]) => <button type="button" key={v} data-ornek={v} aria-pressed={s.theme === v} onClick={() => update({ theme: v })}>{t}</button>)}</div></fieldset>
+  </Sheet>
+}
+
+export function VoiceSheet({ settings: s, update, voices, timer, setTimer, onClose }: { settings: Settings; update(p: Partial<Settings>): void; voices: SpeechSynthesisVoice[]; timer: number | 'bolum'; setTimer(t: number | 'bolum'): void; onClose(): void }) {
+  return <Sheet title="Ses ayarları" onClose={onClose}>
+    <label className="kaydir"><span>Hız</span><input type="range" aria-label="Okuma hızı" min={.6} max={2} step={.1} value={s.rate} onChange={e => update({ rate: +e.target.value })} /><span>{s.rate.toLocaleString('tr-TR')}×</span></label>
+    {voices.length > 1 && <label className="secici">Ses<select value={voices.find(v => v.voiceURI === s.voice)?.voiceURI ?? voices[0].voiceURI} onChange={e => update({ voice: e.target.value })}>{voices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}</select></label>}
+    <Choice label="Uyku zamanlayıcısı" value={String(timer)} options={[['0', 'Kapalı'], ['15', '15 dk'], ['30', '30 dk'], ['60', '60 dk'], ['bolum', 'Bölüm sonu']]} onChange={v => setTimer(v === 'bolum' ? v : +v)} />
+  </Sheet>
+}

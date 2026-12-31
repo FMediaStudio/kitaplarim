@@ -1,0 +1,303 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import * as db from './db'
+import { openEngine, type Engine, type Location, type Selected } from './engine/types'
+import { shareNotes } from './exportNotes'
+import { fileFor } from './importBook'
+import { Icon, Solid } from './icons'
+import { decide } from './merge'
+import { MarkSheet, Notes, Search, StyleSheet, Toc, VoiceSheet } from './panels'
+import * as sync from './sync'
+import { Speaker, voicesFor, type SpeakState } from './tts'
+import type { Book, Mark, MarkColor, RemotePosition, Settings } from './types'
+import { ago, notify, Sheet } from './ui'
+
+type Panel = null | 'icindekiler' | 'notlar' | 'ara' | 'yazi' | 'ses'
+const useMedia = (q: string) => {
+  const [on, set] = useState(() => matchMedia(q).matches)
+  useEffect(() => { const m = matchMedia(q), f = () => set(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f) }, [q])
+  return on
+}
+const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+
+export function Reader({ id, settings, update }: { id: string; settings: Settings; update(p: Partial<Settings>): void }) {
+  const wide = useMedia('(min-width: 1000px)'), roomy = useMedia('(min-width: 1240px)')
+  const host = useRef<HTMLDivElement>(null)
+  const engine = useRef<Engine | null>(null)
+  const speaker = useRef<Speaker | null>(null)
+  const [book, setBook] = useState<Book>()
+  const [ready, setReady] = useState(false)
+  const [message, setMessage] = useState('Kitap açılıyor…')
+  const [failed, setFailed] = useState(false)
+  const [here, setHere] = useState<Location | null>(null)
+  const [marks, setMarks] = useState<Mark[]>([])
+  const [panel, setPanel] = useState<Panel>(null)
+  const [chrome, setChrome] = useState(true)
+  const [sel, setSel] = useState<Selected | null>(null)
+  const [active, setActive] = useState<Mark | null>(null)
+  const [writing, setWriting] = useState(false)
+  const [speak, setSpeak] = useState<SpeakState>('kapali')
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
+  const [timer, setTimer] = useState<number | 'bolum'>(0)
+  const [ask, setAsk] = useState<RemotePosition | null>(null)
+
+  const quiet = useRef(Infinity), baseline = useRef(-1), latest = useRef<Location | null>(null), pending = useRef(0)
+  const live = useRef({ settings, marks, panel, sel, active })
+  live.current = { settings, marks, panel, sel, active }
+
+  /* ---------- kaldığın yer ---------- */
+  const hush = (ms = 700) => { quiet.current = Math.max(quiet.current === Infinity ? 0 : quiet.current, performance.now() + ms) }
+  const save = useCallback(async () => {
+    clearTimeout(pending.current)
+    pending.current = 0
+    const l = latest.current
+    if (!l) return
+    const old = await db.getPosition(id)
+    await db.putPosition({ bookId: id, loc: l.loc, fraction: l.fraction, label: l.label, at: Date.now(), base: old?.base ?? 0 })
+    sync.syncSoon()
+  }, [id])
+  const flush = useCallback(() => { if (pending.current) save() }, [save])
+
+  const accept = useCallback(async (r: RemotePosition) => {
+    clearTimeout(pending.current)
+    pending.current = 0
+    hush(1200)
+    await db.putPosition({ bookId: id, loc: r.loc, fraction: r.fraction, label: r.label, at: r.at, base: r.at })
+    await engine.current?.goTo(r.loc)
+  }, [id])
+
+  const checkRemote = useCallback(async () => {
+    if (!engine.current || (speaker.current && speaker.current.state !== 'kapali')) return
+    flush()
+    const r = await sync.remotePosition(id), mine = await db.getPosition(id)
+    const d = decide(mine, r)
+    if (!r || d === 'kal') return setAsk(null)
+    if (d === 'sor') return setAsk(r)
+    const back = latest.current?.loc
+    await accept(r)
+    if (Math.abs((mine?.fraction ?? 0) - r.fraction) > .003) notify(`${r.device} cihazında kaldığın yere geçildi`, back ? 'Geri dön' : undefined, () => { quiet.current = 0; engine.current?.goTo(back!) })
+  }, [id, accept, flush])
+
+  /* ---------- açılış ---------- */
+  useEffect(() => {
+    let alive = true, mineEngine: Engine | null = null
+    sync.setOpenBook(id)
+    quiet.current = Infinity
+    ;(async () => {
+      const b = await db.getBook(id)
+      if (!alive) return
+      if (!b || b.deleted) { setFailed(true); setMessage('Bu kitap artık kitaplığında yok.'); return }
+      setBook(b)
+      document.title = b.title
+      if (navigator.onLine && await sync.loadConfig()) await Promise.race([sync.sync(), wait(2500)])
+      let blob = await db.getFile(id)
+      if (!blob) { if (alive) setMessage('Kitap indiriliyor…'); await sync.download(b); blob = await db.getFile(id) }
+      if (!alive) return
+      const e = await openEngine(host.current!, fileFor(b, blob!), {
+        onLocation(l) {
+          latest.current = l
+          setHere(l)
+          if (performance.now() < quiet.current) { baseline.current = l.fraction; return }
+          if (Math.abs(l.fraction - baseline.current) < 1e-6) return
+          baseline.current = l.fraction
+          clearTimeout(pending.current)
+          pending.current = window.setTimeout(save, 600)
+        },
+        onSelect(s) { setSel(s); if (s) { setActive(null); setWriting(false); setPanel(null) } },
+        onMark(loc) { const m = live.current.marks.find(m => m.loc === loc); if (m) { setPanel(null); setWriting(false); setActive(m) } },
+        onTap(zone) {
+          if (live.current.active || live.current.panel) { setActive(null); setPanel(null); return }
+          if (zone === 'orta') setChrome(c => !c)
+          else { setChrome(false); zone === 'sag' ? engine.current?.next() : engine.current?.prev() }
+        },
+        onKey: k => key.current(k),
+      }, live.current.settings, b.lang)
+      if (!alive) { e.destroy(); return }
+      mineEngine = engine.current = e
+      const [mine, r, m] = [await db.getPosition(id), await sync.remotePosition(id), await db.marksOf(id)]
+      const d = decide(mine, r)
+      e.setMarks(m)
+      setMarks(m)
+      if (d === 'al' && r) await db.putPosition({ bookId: id, loc: r.loc, fraction: r.fraction, label: r.label, at: r.at, base: r.at })
+      await e.start((d === 'al' ? r : mine)?.loc ?? null)
+      if (!alive) return
+      quiet.current = 0
+      hush(600)
+      setReady(true)
+      if (d === 'sor') setAsk(r)
+      else if (d === 'al' && r && mine && Math.abs(mine.fraction - r.fraction) > .003) notify(`${r.device} cihazında kaldığın yerden açıldı`)
+    })().catch(e => {
+      if (!alive) return
+      console.warn(e)
+      setFailed(true)
+      setMessage(e instanceof sync.SyncError ? e.message : 'Kitap açılamadı. Dosya bozuk olabilir; silip yeniden eklemeyi dene.')
+    })
+    const offDb = db.onChange(async () => { const m = await db.marksOf(id); if (alive) { setMarks(m); engine.current?.setMarks(m) } })
+    const offSync = sync.subscribe(() => { if (engine.current === mineEngine && mineEngine) checkRemote() })
+    const hide = () => { if (document.visibilityState === 'hidden') flush() }
+    document.addEventListener('visibilitychange', hide)
+    addEventListener('pagehide', flush)
+    return () => {
+      alive = false
+      flush()
+      sync.setOpenBook(null)
+      offDb(); offSync()
+      document.removeEventListener('visibilitychange', hide)
+      removeEventListener('pagehide', flush)
+      speaker.current?.destroy()
+      speaker.current = null
+      mineEngine?.destroy()
+      engine.current = null
+      document.title = 'Kitaplarım'
+      sync.syncSoon(300)
+    }
+  }, [id, save, flush, checkRemote])
+
+  useEffect(() => { hush(); engine.current?.apply(settings) }, [settings.theme, settings.font, settings.size, settings.line, settings.flow, settings.zoom])
+  useEffect(() => { const ro = new ResizeObserver(() => { if (quiet.current !== Infinity) hush() }); ro.observe(host.current!); return () => ro.disconnect() }, [])
+
+  /* ---------- işaretler ---------- */
+  const putMark = async (m: Mark) => { await db.putMark({ ...m, updatedAt: Date.now() }); sync.syncSoon() }
+  const makeMark = async (color: MarkColor): Promise<Mark | null> => {
+    if (!sel) return null
+    const now = Date.now(), old = marks.find(m => m.kind === 'line' && m.loc === sel.loc)
+    const m: Mark = old ? { ...old, color } : { id: crypto.randomUUID(), bookId: id, kind: 'line', color, note: '', createdAt: now, updatedAt: now, ...sel }
+    await putMark(m)
+    engine.current?.clearSelection()
+    setSel(null)
+    return m
+  }
+  const dropMark = async (m: Mark) => {
+    setActive(null)
+    await putMark({ ...m, deleted: true })
+    notify(m.kind === 'line' ? 'Çizgi silindi' : 'Yer imi kaldırıldı', 'Geri al', () => putMark({ ...m, deleted: false }))
+  }
+  const bookmark = marks.find(m => m.kind === 'bookmark' && here && Math.abs(m.fraction - here.fraction) < 5e-4)
+  const toggleBookmark = async () => {
+    if (bookmark) return dropMark(bookmark)
+    if (!here) return
+    const now = Date.now()
+    await putMark({ id: crypto.randomUUID(), bookId: id, kind: 'bookmark', loc: here.loc, text: '', note: '', color: 'altin', label: here.label, fraction: here.fraction, createdAt: now, updatedAt: now })
+    notify('Yer imi eklendi')
+  }
+  const copy = async (text: string) => {
+    try { await navigator.clipboard.writeText(text); notify('Kopyalandı') } catch { notify('Kopyalanamadı. Metni seçip cihazının kopyala seçeneğini kullan.') }
+    engine.current?.clearSelection()
+    setSel(null)
+  }
+
+  /* ---------- sesli okuma ---------- */
+  const listen = async (from?: string) => {
+    const e = engine.current
+    if (!e) return
+    if (!('speechSynthesis' in window)) return notify('Bu tarayıcı sesli okumayı desteklemiyor. Chrome, Edge veya Safari kullan.')
+    speechSynthesis.speak(new SpeechSynthesisUtterance('')) // iPhone sesi yalnızca dokunma anında açılıyor
+    setPanel(null); setSel(null); setActive(null); setChrome(false)
+    e.clearSelection()
+    const { list, from: at } = await e.sentences(from)
+    const v = await voicesFor(e.lang)
+    setVoices(v)
+    if (!v.length && speechSynthesis.getVoices().length)
+      return notify(`Bu cihazda ${e.lang === 'tr' ? 'Türkçe' : 'kitabın dilinde'} konuşma sesi yok. Cihazının dil veya "metin okuma" ayarlarından sesi yükle.`, undefined, undefined, 12000)
+    if (!list.length && e.kind === 'pdf' && !(await e.moreSentences()))
+      return notify('Bu PDF’te seçilebilir metin yok, bu yüzden sesli okunamıyor.')
+    const s = speaker.current ??= new Speaker({
+      onState: st => { setSpeak(st); if (st === 'kapali') { engine.current?.highlight(null); setTimer(0) } },
+      onSentence: x => engine.current?.highlight(x.range),
+      more: () => engine.current?.moreSentences() ?? Promise.resolve(null),
+      onError: m => notify(m, undefined, undefined, 12000),
+    })
+    s.lang = e.lang
+    s.voice = v.find(x => x.voiceURI === live.current.settings.voice) ?? v[0] ?? null
+    s.rate = live.current.settings.rate
+    s.play(list, at)
+  }
+  useEffect(() => {
+    const s = speaker.current
+    if (!s) return
+    s.rate = settings.rate
+    s.voice = voices.find(v => v.voiceURI === settings.voice) ?? voices[0] ?? null
+    s.restart()
+  }, [settings.rate, settings.voice])
+  useEffect(() => {
+    if (speaker.current) speaker.current.stopAtChapterEnd = timer === 'bolum'
+    if (typeof timer !== 'number' || !timer) return
+    const t = setTimeout(() => { speaker.current?.pause(); setTimer(0); notify('Süre doldu, okuma duraklatıldı') }, timer * 60000)
+    return () => clearTimeout(t)
+  }, [timer])
+
+  /* ---------- klavye ---------- */
+  const key = useRef((_: KeyboardEvent) => {})
+  key.current = e => {
+    const t = e.target as HTMLElement
+    if (e.ctrlKey || e.metaKey || e.altKey || t?.closest?.('input,textarea,select,[role=dialog]')) return
+    const s = speaker.current
+    if (e.key === ' ' && t?.closest?.('button,a')) return
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') engine.current?.next()
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') engine.current?.prev()
+    else if (e.key === ' ') { if (s && s.state !== 'kapali') s.state === 'durdu' ? s.resume() : s.pause(); else e.shiftKey ? engine.current?.prev() : engine.current?.next() }
+    else if (e.key === 'Escape') { setSel(null); setActive(null); engine.current?.clearSelection() }
+    else return
+    e.preventDefault()
+  }
+  useEffect(() => { const f = (e: KeyboardEvent) => key.current(e); addEventListener('keydown', f); return () => removeEventListener('keydown', f) }, [])
+
+  const go = (loc: string) => { setPanel(null); engine.current?.goTo(loc) }
+  const toc = ready ? engine.current?.toc ?? [] : []
+  const currentToc = useMemo(() => toc.find(t => t.label === here?.label)?.href, [toc, here?.label])
+  const notesBeside = roomy && settings.notesOpen
+  const openNotes = () => roomy ? update({ notesOpen: !settings.notesOpen }) : setPanel(panel === 'notlar' ? null : 'notlar')
+  const toggle = (p: Panel) => setPanel(panel === p ? null : p)
+  const speaking = speak !== 'kapali'
+  const notes = <Notes marks={marks} onGo={m => go(m.loc)} onSave={(m, note) => putMark({ ...m, note })} onDelete={dropMark} onExport={() => book && shareNotes(book, marks)} />
+  const percent = `%${Math.round((here?.fraction ?? 0) * 100)}`
+  const tools = <>
+    {!wide && <button type="button" onClick={() => toggle('icindekiler')}><Icon name="toc" />İçindekiler</button>}
+    <button type="button" onClick={() => toggle('ara')}><Icon name="search" />Ara</button>
+    <button type="button" onClick={() => speaking ? speaker.current?.stop() : listen()}><Icon name="listen" />{speaking ? 'Sesi kes' : 'Dinle'}</button>
+    <button type="button" aria-pressed={roomy ? settings.notesOpen : undefined} onClick={openNotes}><Icon name="note" />Notlar</button>
+    <button type="button" onClick={() => toggle('yazi')}><span className="aa" aria-hidden="true">Aa</span>Yazı</button>
+  </>
+  const mark = <button type="button" className="icon" aria-label={bookmark ? 'Yer imini kaldır' : 'Yer imi ekle'} aria-pressed={!!bookmark} disabled={!ready} onClick={toggleBookmark}><Icon name="bookmark" fill={!!bookmark} /></button>
+  const slider = <div className="konum"><input type="range" min={0} max={1000} aria-label="Kitaptaki yer" value={Math.round((here?.fraction ?? 0) * 1000)} disabled={!ready} onChange={e => engine.current?.goToFraction(+e.target.value / 1000)} /><span>{here?.page ?? percent}</span></div>
+
+  return <div className={`okuma ${chrome && !wide ? 'acik' : ''} ${notesBeside ? 'notlu' : ''}`}>
+    {wide && <nav className="yan" aria-label="İçindekiler">
+      <div className="yanbas"><a className="geri" href="#/"><Icon name="back" size={20} />Kitaplarım</a>{mark}</div>
+      <h1>{book?.title}</h1>
+      <Toc items={toc} current={currentToc} onGo={go} />
+      {slider}
+      <div className="araclar">{tools}</div>
+    </nav>}
+    <div className="orta">
+      {!wide && <header className="ust" inert={!chrome}><a className="icon" href="#/" aria-label="Kitaplarıma dön"><Icon name="back" /></a><h1>{book?.title}</h1>{mark}</header>}
+      <div className="metin" ref={host} data-testid="metin" />
+      {!ready && <div className="bekle" role="status"><p>{message}</p>{failed && <a className="dolu" href="#/">Kitaplarıma dön</a>}</div>}
+      <div className="ilerleme" aria-hidden="true"><i style={{ width: `${(here?.fraction ?? 0) * 100}%` }} /></div>
+      {!wide && <footer className="alt" inert={!chrome}>{slider}<div className="araclar">{tools}</div></footer>}
+      {speaking && <div className="sescubugu" role="group" aria-label="Sesli okuma">
+        <button type="button" className="oynat" onClick={() => speak === 'durdu' ? speaker.current?.resume() : speaker.current?.pause()}><Solid name={speak === 'durdu' ? 'play' : 'pause'} />{speak === 'durdu' ? 'Devam et' : speak === 'hazirlaniyor' ? 'Hazırlanıyor' : 'Duraklat'}</button>
+        <button type="button" className="icon" aria-label="Önceki cümle" onClick={() => speaker.current?.step(-1)}><Solid name="prev" /></button>
+        <button type="button" className="icon" aria-label="Sonraki cümle" onClick={() => speaker.current?.step(1)}><Solid name="next" /></button>
+        <button type="button" onClick={() => toggle('ses')}>Hız {settings.rate.toLocaleString('tr-TR')}×</button>
+        <button type="button" className="icon" aria-label="Dinlemeyi kapat" onClick={() => speaker.current?.stop()}><Icon name="close" /></button>
+      </div>}
+      {ask ? <section className="sheet uzak" role="dialog" aria-label="Diğer cihazdaki yer"><h2>{ask.device} cihazında {ask.fraction > (here?.fraction ?? 0) ? 'daha ileridesin' : 'başka bir yerdesin'}</h2>
+        <p>{ago(ask.at).replace(/^./, c => c.toLocaleUpperCase('tr'))} %{Math.round(ask.fraction * 100)} noktasında{ask.label && ` (${ask.label})`} kaldın. Burada {percent} açık.</p>
+        <div className="ikili"><button type="button" className="cerceve" onClick={async () => { const r = ask, m = await db.getPosition(id); setAsk(null); if (m) await db.putPosition({ ...m, at: Date.now(), base: r.at }); sync.syncSoon(500) }}>Burada kal</button>
+          <button type="button" className="dolu" onClick={() => { const r = ask; setAsk(null); accept(r) }}>%{Math.round(ask.fraction * 100)} noktasına git</button></div></section>
+      : (sel || active) ? <MarkSheet key={active?.id ?? 'secim'} mark={active} writing={writing}
+          onColor={async c => { if (active) { const m = { ...active, color: c }; setActive(m); await putMark(m) } else await makeMark(c) }}
+          onNote={async () => { if (!active) setActive(await makeMark('altin')); setWriting(true) }}
+          onSaveNote={async note => { if (active) await putMark({ ...active, note }); setActive(null); setWriting(false); notify('Not kaydedildi') }}
+          onListen={() => listen((active ?? sel)!.loc)} onCopy={() => copy((active ?? sel)!.text)} onDelete={() => active && dropMark(active)}
+          onClose={() => { setActive(null); setWriting(false); setSel(null); engine.current?.clearSelection() }} />
+      : panel === 'icindekiler' && !wide ? <Sheet title="İçindekiler" className="uzun" onClose={() => setPanel(null)}><Toc items={toc} current={currentToc} onGo={go} /></Sheet>
+      : panel === 'notlar' && !roomy ? <Sheet title="Notlar" className="uzun" onClose={() => setPanel(null)}>{notes}</Sheet>
+      : panel === 'ara' && engine.current ? <Search engine={engine.current} onGo={loc => { if (!wide) setPanel(null); engine.current?.goTo(loc) }} onClose={() => { engine.current?.clearSearch(); setPanel(null) }} />
+      : panel === 'yazi' ? <StyleSheet pdf={engine.current?.kind === 'pdf'} settings={settings} update={update} onClose={() => setPanel(null)} />
+      : panel === 'ses' && speaking ? <VoiceSheet settings={settings} update={update} voices={voices} timer={timer} setTimer={setTimer} onClose={() => setPanel(null)} />
+      : null}
+    </div>
+    {notesBeside && <aside className="notpaneli" aria-label="Notlar"><h2>Notlar</h2>{notes}</aside>}
+  </div>
+}
