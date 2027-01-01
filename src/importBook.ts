@@ -11,7 +11,7 @@ export class ImportError extends Error {}
 export const ACCEPT = '.epub,.pdf,.mobi,.azw3,.azw,.fb2,.txt'
 
 const MAX_SECTION = 25e6
-const fromName = (n: string) => n.replace(/\.[^.]+$/, '').replace(/_+/g, ' ').trim() || 'Adsız kitap'
+export const fromName = (n: string) => n.replace(/\.[^.]+$/, '').replace(/_+/g, ' ').trim() || 'Adsız kitap'
 
 function isLocked(buf: Uint8Array): boolean {
   try {

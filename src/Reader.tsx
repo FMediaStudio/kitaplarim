@@ -20,7 +20,8 @@ const useMedia = (q: string) => {
 }
 const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
-export function Reader({ id, settings, update }: { id: string; settings: Settings; update(p: Partial<Settings>): void }) {
+/** at: Notlarım'dan gelinen çizginin kimliği; kitap orada açılır ama kaldığın yer değişmez. */
+export function Reader({ id, at, settings, update }: { id: string; at?: string; settings: Settings; update(p: Partial<Settings>): void }) {
   const wide = useMedia('(min-width: 1000px)'), roomy = useMedia('(min-width: 1240px)')
   const host = useRef<HTMLDivElement>(null)
   const engine = useRef<Engine | null>(null)
@@ -49,6 +50,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
     if (draft.current?.id !== m.id) keepDraft()
     draft.current = { id: m.id, was: draft.current?.was ?? m.note, text }
   }
+  const from = useRef(at)
   const askBox = useRef<HTMLElement>(null)
   // Soru bir kez odaklanır; o sırada bir yere yazılıyorsa yazı bölünmez.
   useEffect(() => { if (ask && !document.activeElement?.matches('input,textarea')) askBox.current?.focus({ preventScroll: true }) }, [ask])
@@ -203,11 +205,18 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
       e.setMarks(m)
       setMarks(m)
       shown.current = r ? await db.takePlace(id, r) : mine
-      await e.start((r ?? mine)?.loc ?? null)
+      const note = m.find(x => x.id === from.current), place = r ?? mine
+      // Yenilenince ya da geri gelince kitap yine kaldığın yerden açılsın.
+      if (from.current) history.replaceState(history.state, '', `#/oku/${id}`)
+      from.current = undefined
+      await e.start((note ?? place)?.loc ?? null)
+      if (note) await e.goTo(note.loc)
       if (!alive) return
       setReady(true)
       if (e.kind === 'pdf' && document.activeElement === document.body) (host.current?.querySelector('.pdf') as HTMLElement | null)?.focus({ preventScroll: true })
-      if (d.ask) setAsk(d.ask)
+      if (note) {
+        if (place && Math.abs(place.fraction - note.fraction) > .003) notify(`Kaldığın yer %${Math.round(place.fraction * 100)}`, 'Oraya dön', () => engine.current?.goTo(place.loc), 12000)
+      } else if (d.ask) setAsk(d.ask)
       else if (r && mine && Math.abs(mine.fraction - r.fraction) > .003) notify(`${r.device} cihazında kaldığın yerden açıldı`)
     })().catch(e => {
       if (!alive) return

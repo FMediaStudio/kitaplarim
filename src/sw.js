@@ -16,7 +16,7 @@ self.addEventListener('fetch', e => {
     const page = e.request.mode === 'navigate'
     const hit = await (await caches.open(SURUM)).match(page ? 'index.html' : e.request, { ignoreSearch: true, ignoreVary: true })
     if (hit) return hit
-    if (!u.pathname.includes('/pdfjs/')) return fetch(e.request)
+    if (!/\/(pdfjs|yazi)\//.test(u.pathname)) return fetch(e.request)
     const ek = await caches.open(EK), old = await ek.match(e.request, { ignoreVary: true })
     if (old) return old
     const res = await fetch(e.request)

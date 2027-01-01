@@ -2,6 +2,7 @@ node_modules
 dist
 public/pdfjs
 public/fonts
+public/yazi
 test-results
 playwright-report
 test.log

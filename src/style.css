@@ -67,6 +67,18 @@ ul.kapak .cizgi{margin:6px 0 0}ul.kapak li>.icon{position:absolute;right:-10px;b
 .perde{position:fixed;inset:0;background:rgb(10 16 26/.45)}
 .kitaplik .sheet{position:fixed}
 
+.notlarim{display:flex;align-items:center;gap:8px;min-height:44px;margin-top:4px;width:fit-content;font-weight:600;text-decoration:none}
+.notsayfasi{max-width:720px;user-select:text;-webkit-user-select:text}.notsayfasi .sayi{margin-top:8px}
+.kitapbasi{display:flex;align-items:start;gap:8px;margin-bottom:10px}.kitapbasi h2{flex:1;min-width:0;font-size:21px;line-height:27px;overflow-wrap:anywhere}.kitapbasi .soluk{display:block;font-weight:400}.kitapbasi .icon{margin-right:-10px}
+
+/* taranmış PDF küçültme */
+.kucult{max-width:680px;margin:0 auto;max-height:92vh}.kucult .ikili{flex:none}
+.kucult figure{margin:0}.kucult img{display:block;width:100%;border:1px solid var(--iz);border-radius:8px}.kucult figcaption{margin-top:4px;color:var(--soluk);font-size:15px}
+.onay{display:flex;gap:12px;align-items:flex-start;font-weight:600;cursor:pointer}.onay small{display:block;font-size:15px;font-weight:400;color:var(--soluk)}
+.onay input[type=checkbox]{width:22px;height:22px;min-height:0;margin:1px 0 0;flex:none;accent-color:var(--lacivert)}
+.kucultme{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 12px;padding:10px 0 6px;border-top:1px solid var(--iz)}
+.kucultme p{overflow-wrap:anywhere}.kucultme button{font-weight:600}.kucultme progress,.kucultme .soluk{grid-column:1/-1}.kucultme progress{width:100%;height:6px;accent-color:var(--lacivert)}
+
 /* eşitleme sayfası */
 .sayfa{max-width:620px;margin:0 auto;padding:max(12px,env(safe-area-inset-top)) 24px 40px;display:grid;gap:20px}
 .sayfa header{display:flex;align-items:center;gap:4px;margin-left:-12px}.sayfa h1{font-size:28px;line-height:44px}

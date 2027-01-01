@@ -12,3 +12,8 @@ mkdirSync('public/fonts', { recursive: true })
 for (const [paket, eksen] of [['atkinson-hyperlegible-next', 'wght'], ['literata', 'wght']])
   for (const alt of ['latin', 'latin-ext']) for (const stil of ['normal', 'italic'])
     cpSync(`node_modules/@fontsource-variable/${paket}/files/${paket}-${alt}-${eksen}-${stil}.woff2`, `public/fonts/${paket}-${alt}-${stil}.woff2`)
+// Yazı tanıma: yalnızca küçültme sırasında indirilir.
+mkdirSync('public/yazi', { recursive: true })
+cpSync('node_modules/tesseract.js/dist/worker.min.js', 'public/yazi/worker.min.js')
+for (const t of ['', '-simd', '-relaxedsimd']) cpSync(`node_modules/tesseract.js-core/tesseract-core${t}-lstm.wasm.js`, `public/yazi/tesseract-core${t}-lstm.wasm.js`)
+cpSync('node_modules/@tesseract.js-data/tur/4.0.0_best_int/tur.traineddata.gz', 'public/yazi/tur.traineddata.gz')

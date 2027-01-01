@@ -13,7 +13,7 @@ export function Toc({ items, current, onGo }: { items: TocItem[]; current?: stri
   return <ul className="toc" ref={ref}>{items.map((t, i) => <li key={i}><button type="button" aria-current={t.href === current ? 'true' : undefined} style={{ paddingLeft: 8 + t.depth * 16 }} onClick={() => onGo(t.href)}>{t.label}</button></li>)}</ul>
 }
 
-export function Notes({ marks, onGo, onDraft, onKeep, onDelete, onExport }: { marks: Mark[]; onGo(m: Mark): void; onDraft(m: Mark, text: string): void; onKeep(): void; onDelete(m: Mark): void; onExport(): void }) {
+export function Notes({ marks, onGo, onDraft, onKeep, onDelete, onExport }: { marks: Mark[]; onGo(m: Mark): void; onDraft(m: Mark, text: string): void; onKeep(): void; onDelete(m: Mark): void; onExport?(): void }) {
   const [edit, setEdit] = useState<string | null>(null)
   const [text, setText] = useState('')
   // Yarım kalan not, panel kapansa da saklanır.
@@ -27,7 +27,7 @@ export function Notes({ marks, onGo, onDraft, onKeep, onDelete, onExport }: { ma
     <div className="satir"><span className="soluk">{[m.label, `%${Math.round(m.fraction * 100)}`].filter(Boolean).join(', ')}</span>
       {edit !== m.id && <button type="button" onClick={() => { onKeep(); setText(m.note); setEdit(m.id) }}>{m.note ? 'Düzenle' : 'Not ekle'}</button>}
       <button type="button" className="icon" aria-label="Sil" onClick={() => onDelete(m)}><Icon name="trash" size={18} /></button></div>
-  </li>)}</ul><button type="button" className="cerceve tam" onClick={onExport}><Icon name="share" size={20} />Notları dışa aktar</button></>
+  </li>)}</ul>{onExport && <button type="button" className="cerceve tam" onClick={onExport}><Icon name="share" size={20} />Notları dışa aktar</button>}</>
 }
 
 export function MarkSheet({ mark, writing, onColor, onNote, onDraft, onSaveNote, onListen, onCopy, onDelete, onClose }: {

@@ -4,6 +4,7 @@ import { loadSettings, opened, saveSettings } from './db'
 import { themes } from './engine/types'
 import { Library } from './Library'
 import { markEntry } from './nav'
+import { NotesPage } from './NotesPage'
 import { Reader } from './Reader'
 import { SyncPage } from './SyncPage'
 import { startAutoSync } from './sync'
@@ -23,7 +24,7 @@ function App() {
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', path[0] === 'oku' || themes[settings.theme].dark ? themes[settings.theme].bg : '#eef2f7')
   }, [settings.theme, path])
   return <>
-    {path[0] === 'oku' && path[1] ? <Reader key={path[1]} id={path[1]} settings={settings} update={update} /> : path[0] === 'esitleme' ? <SyncPage /> : <Library settings={settings} update={update} />}
+    {path[0] === 'oku' && path[1] ? <Reader key={path[1]} id={path[1]} at={path[2]} settings={settings} update={update} /> : path[0] === 'esitleme' ? <SyncPage /> : path[0] === 'notlar' ? <NotesPage /> : <Library settings={settings} update={update} />}
     <Toast />
   </>
 }
