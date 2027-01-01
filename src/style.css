@@ -78,9 +78,11 @@ ul.kapak .cizgi{margin:6px 0 0}ul.kapak li>.icon{position:absolute;right:-10px;b
 .okuma{height:100%;display:grid;grid-template-columns:minmax(0,1fr);background:var(--kagit)}
 .orta{position:relative;min-width:0;height:100%;overflow:hidden;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
 .metin{position:relative;flex:1;min-height:0}
+/* Üst çubuk 48px: sayfanın ilk satırı hep onun altından başlar, çubuk açılınca yazı kesilmez. */
+@media (max-width:999.98px){.metin foliate-view:not([data-flow=kaydir]){box-sizing:border-box;padding-top:12px}}
 .ilerleme{height:6px;flex:none;background:var(--iz)}.ilerleme i{display:block;height:6px;background:var(--lacivert)}
 .ust,.alt{position:absolute;left:0;right:0;z-index:2;background:var(--zemin);visibility:hidden;transition:transform .18s ease-out,visibility .18s}
-.ust{top:0;padding:max(6px,env(safe-area-inset-top)) 8px 6px;display:flex;align-items:center;gap:4px;transform:translateY(-100%)}
+.ust{top:0;padding:max(2px,env(safe-area-inset-top)) 8px 2px;display:flex;align-items:center;gap:4px;transform:translateY(-100%)}
 .ust h1{flex:1;min-width:0;font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .alt{bottom:0;padding:4px 12px max(10px,env(safe-area-inset-bottom));transform:translateY(100%)}
 .acik .ust,.acik .alt{transform:none;visibility:visible}

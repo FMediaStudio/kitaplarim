@@ -189,6 +189,7 @@ export async function openEpub(host: HTMLElement, file: File, ev: EngineEvents, 
     prev: () => view.prev(),
     apply(s) {
       settings = s
+      view.dataset.flow = s.flow
       renderer.setAttribute('flow', s.flow === 'kaydir' ? 'scrolled' : 'paginated')
       renderer.setAttribute('margin', '36px')
       renderer.setAttribute('gap', '7%')
