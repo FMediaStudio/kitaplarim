@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test'
-import { add, bookFrame, connect, epub, FakeGitHub, fakeVoice, open, pdf, pos, select, turn } from './araclar'
+import { add, bigPdf, bookFrame, connect, epub, FakeGitHub, fakeVoice, open, pdf, pos, select, turn } from './araclar'
 
 const phone = (p: Page) => p.viewportSize()!.width < 1000
 const tool = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
@@ -340,4 +340,36 @@ test('çok yavaş açılan bölüme atlanınca varılan yer kaydedilir', async (
   const at = +await page.getByLabel('Kitaptaki yer').inputValue()
   expect(at).toBeGreaterThan(ilk + 300)
   expect(Math.abs((await pos(page)).fraction * 1000 - at)).toBeLessThan(2)
+})
+
+test('büyük kitap parçalarla gider, yarıda kalan yükleme sürer, diğer cihazda açılır, silinince parçalar da silinir', async ({ browser }, info) => {
+  const gh = new FakeGitHub(), a = await device(browser, info, gh, 'Bilgisayar'), file = await bigPdf(24 * 1024 * 1024)
+  let broken = true
+  gh.boz = (m, k) => broken && m === 'PUT' && k.endsWith('.2-3') ? 500 : undefined
+  await home(a); await add(a, 'buyuk.pdf', file, /Deneme PDF/)
+  await expect(a.getByText('Eşitlenemedi', { exact: false })).toBeVisible({ timeout: 20_000 })
+  const parts = () => [...gh.files.keys()].filter(k => k.startsWith('kitaplar/')).sort()
+  expect(parts().map(k => k.slice(-4))).toEqual(['.1-3'])
+
+  const b = await device(browser, info, gh, 'Telefon')
+  gh.files.set('kayitlar/bbbbbbbb.kayit.json', { sha: 'x', body: Buffer.from(JSON.stringify({ v: 1, device: 'Üçüncü', marks: [], books: [{ id: 'f'.repeat(16), title: 'Dev Kitap', author: '', format: 'pdf', size: 3e8, lang: '', addedAt: 1, updatedAt: 1, seen: { bbbbbbbb: 1 } }] })) })
+  await sync(b); await home(b)
+  await b.getByRole('link', { name: /Deneme PDF/ }).click()
+  await expect(b.getByText('hâlâ yükleniyor (1 / 3)', { exact: false })).toBeVisible()
+  await home(b)
+  await expect(b.getByText('100 MB’tan büyük, eşitlenmiyor')).toBeVisible()
+  await b.getByRole('link', { name: /Dev Kitap/ }).click()
+  await expect(b.getByText('100 MB’tan büyük olduğu için eşitlenmiyor', { exact: false })).toBeVisible()
+
+  broken = false
+  const first = gh.log.filter(l => l.startsWith('PUT') && l.endsWith('.1-3')).length
+  await sync(a)
+  expect(parts().map(k => k.slice(-4))).toEqual(['.1-3', '.2-3', '.3-3'])
+  expect(gh.log.filter(l => l.startsWith('PUT') && l.endsWith('.1-3')).length).toBe(first)
+  expect(Buffer.concat(parts().map(k => gh.files.get(k)!.body)).equals(file)).toBe(true)
+  await sync(b); await home(b); await open(b, /Deneme PDF/)
+  await expect(b.locator('.pdf-page canvas').first()).toBeVisible()
+
+  await home(a); await tool(a, 'Deneme PDF seçenekleri').click(); await tool(a, 'Kitabı sil').click()
+  await expect.poll(parts, { timeout: 15_000 }).toEqual([])
 })

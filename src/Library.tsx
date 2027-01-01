@@ -43,6 +43,7 @@ export function Library({ settings, update }: { settings: Settings; update(p: Pa
   const [busy, setBusy] = useState('')
   const [menu, setMenu] = useState<Book | null>(null)
   const [drag, setDrag] = useState(false)
+  const linked = useSyncExternalStore(sync.subscribe, sync.getState).kind !== 'kapali'
   const input = useRef<HTMLInputElement>(null)
   useBackCloses(!!menu, () => setMenu(null))
 
@@ -102,7 +103,7 @@ export function Library({ settings, update }: { settings: Settings; update(p: Pa
           <a href={`#/oku/${b.id}`}>
             {settings.view === 'kapak' && <Cover book={b} />}
             <span className="ad">{b.title}</span><span className="durum">{status(p)}</span>
-            <span className="yazar">{[b.author, !local.has(b.id) && 'Açınca indirilecek'].filter(Boolean).join(', ') || b.format.toUpperCase()}</span>
+            <span className="yazar">{[b.author, b.size > sync.MAX_FILE ? linked && '100 MB’tan büyük, eşitlenmiyor' : !local.has(b.id) && 'Açınca indirilecek'].filter(Boolean).join(', ') || b.format.toUpperCase()}</span>
             <span className="cizgi" aria-hidden="true"><i style={{ width: `${(p?.fraction ?? 0) * 100}%` }} /></span>
           </a>
           <button type="button" className="icon" aria-label={`${b.title} seçenekleri`} onClick={() => setMenu(b)}><Icon name="more" size={22} /></button>

@@ -42,6 +42,13 @@ export function mobi(title: string, extra = ''): Buffer {
 /** 12 sayfalık A5 örnek; her sayfada başlık ve metin var. */
 export const pdf = async () => readFileSync('tests/e2e/ornek.pdf')
 
+/** Aynı örnek, istenen boya şişirilmiş. */
+export const bigPdf = async (size: number) => {
+  const p = await pdf(), at = p.lastIndexOf('startxref'), fill = Buffer.alloc(size - p.length, 'x')
+  fill[0] = 37; fill[fill.length - 1] = 10
+  return Buffer.concat([p.subarray(0, at), fill, p.subarray(at)])
+}
+
 export async function add(page: Page, name: string, buffer: Buffer, title: string | RegExp) {
   await page.getByTestId('dosya').setInputFiles({ name, mimeType: 'application/octet-stream', buffer })
   await expect(page.getByRole('link', { name: title })).toBeVisible({ timeout: 15_000 })
@@ -117,6 +124,7 @@ export class FakeGitHub {
       if (f && b.sha !== f.sha) return json(409, {})
       if (req.method() === 'DELETE') { this.files.delete(key); return json(200, {}) }
       const body = Buffer.from(b.content, 'base64'), sha = gitSha(body)
+      if (body.length > 30e6) return json(422, { message: 'Sorry, the file is too large to be processed.' }) // gerçek GitHub 48 MB'ı reddediyor
       this.files.set(key, { sha, body })
       return json(200, { content: { sha } })
     })

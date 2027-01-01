@@ -4,7 +4,9 @@ import { parsePositions, parseRecord, settle, type DevicePositions, type DeviceR
 import type { Book, Mark, RemotePosition, SyncConfig } from './types'
 
 const API = 'https://api.github.com'
-const MAX_FILE = 100 * 1024 * 1024
+export const MAX_FILE = 100 * 1024 * 1024
+/** GitHub tek istekte büyük dosya almıyor (48 MB reddedildi); daha büyük kitap bu boyda parçalarla gider. */
+const PART = 10 * 1024 * 1024
 const AUTO_DOWNLOAD = 30 * 1024 * 1024
 
 export class SyncError extends Error {
@@ -92,6 +94,13 @@ const places = async () => await db.getKV<Places>('uzakYer') ?? {}
 export const remotePositions = async (bookId: string) => Object.values((await places())[bookId] ?? {})
 
 const filePath = (b: Book) => `${b.id}.${b.format}`
+/** Kitabın depodaki dosya adları: küçük kitapta tek dosya, büyükte sıralı parçalar. */
+export function partNames(b: Pick<Book, 'id' | 'format' | 'size'>): string[] {
+  const name = `${b.id}.${b.format}`, n = Math.ceil(b.size / PART)
+  return n <= 1 ? [name] : Array.from({ length: n }, (_, i) => `${name}.${i + 1}-${n}`)
+}
+/** Dosyanın tamamı depodaysa adları, değilse null. Eski sürüm büyük kitabı da tek dosya yazmış olabilir. */
+const stored = (b: Book, there: Map<string, string>) => there.has(filePath(b)) ? [filePath(b)] : partNames(b).every(n => there.has(n)) ? partNames(b) : null
 
 async function pull(cfg: SyncConfig, files: Map<string, string>) {
   const stored = await db.getKV<Places>('uzakYer'), remote = stored ?? {}
@@ -162,29 +171,42 @@ async function pushFiles(cfg: SyncConfig) {
   let error: unknown
   const each = async (f: () => Promise<unknown>) => { try { await f() } catch (e) { if (e instanceof SyncError && !e.retry) throw e; error ??= e } }
   for (const b of books) {
-    const name = filePath(b), sha = there.get(name)
-    if (b.deleted && sha)
-      await each(() => call(cfg, `/contents/kitaplar/${name}`, { method: 'DELETE', body: JSON.stringify({ message: 'Kitap silindi', sha }) }))
-    else if (!b.deleted && !sha && local.has(b.id) && b.size <= MAX_FILE)
-      await each(async () => put(cfg, `kitaplar/${name}`, (await db.getFile(b.id))!, 'Kitap eklendi'))
+    if (b.deleted) {
+      for (const [name, sha] of there) if (name === filePath(b) || name.startsWith(`${filePath(b)}.`))
+        await each(() => call(cfg, `/contents/kitaplar/${name}`, { method: 'DELETE', body: JSON.stringify({ message: 'Kitap silindi', sha }) }))
+    } else if (!stored(b, there) && local.has(b.id) && b.size <= MAX_FILE) {
+      // Yarıda kalan yükleme, depodaki parçalar atlanarak sürer.
+      await each(async () => {
+        const file = (await db.getFile(b.id))!, names = partNames(b)
+        for (const [i, name] of names.entries())
+          if (!there.has(name)) await put(cfg, `kitaplar/${name}`, names.length > 1 ? file.slice(i * PART, (i + 1) * PART) : file, 'Kitap eklendi')
+      })
+    }
   }
-  for (const b of books) {
-    const sha = there.get(filePath(b))
-    if (!b.deleted && !local.has(b.id) && sha && b.size <= AUTO_DOWNLOAD) await each(() => download(b, sha))
-  }
+  for (const b of books)
+    if (!b.deleted && !local.has(b.id) && b.size <= AUTO_DOWNLOAD && stored(b, there)) await each(() => download(b, there))
   if (error) throw error
 }
 
-export async function download(b: Book, sha?: string) {
+export async function download(b: Book, there?: Map<string, string>) {
   const cfg = await loadConfig()
   if (!cfg) throw new SyncError('Bu kitabın dosyası bu cihazda yok. Eşitlemeyi aç veya kitabı yeniden ekle.')
-  sha ??= (await list(cfg, 'kitaplar')).get(filePath(b))
-  const res = sha && await call(cfg, `/contents/kitaplar/${filePath(b)}`, {}, 'application/vnd.github.raw+json', b.size)
-  if (!res || res.status === 404) throw new SyncError('Kitabın dosyası depoda yok. Eklediğin cihazda uygulamayı açıp eşitlenmesini bekle ya da kitabı yeniden ekle.')
-  if (!res.ok) throw fail(res, 'Kitap indirilemedi')
-  const file = await res.blob()
-  if (await gitSha(file) !== sha) throw new SyncError('Kitap eksik indi. Bağlantını kontrol edip yeniden dene.')
-  await db.putFile(b.id, file)
+  there ??= await list(cfg, 'kitaplar')
+  const names = stored(b, there), all = partNames(b), here = all.filter(n => there.has(n)).length
+  if (!names && b.size > MAX_FILE) throw new SyncError('Bu kitap 100 MB’tan büyük olduğu için eşitlenmiyor. Dosyasını bu cihaza kopyalayıp “Kitap ekle” ile seç; kaldığın yer ve çizgilerin gelir.')
+  if (!names && here) throw new SyncError(`Kitap diğer cihazından hâlâ yükleniyor (${here} / ${all.length}). Orada uygulamayı açık tut, sonra yeniden dene.`)
+  const gone = () => new SyncError('Kitabın dosyası depoda yok. Eklediğin cihazda uygulamayı açıp eşitlenmesini bekle ya da kitabı yeniden ekle.')
+  if (!names) throw gone()
+  const parts: Blob[] = []
+  for (const name of names) {
+    const res = await call(cfg, `/contents/kitaplar/${name}`, {}, 'application/vnd.github.raw+json', names.length > 1 ? PART : b.size)
+    if (res.status === 404) throw gone()
+    if (!res.ok) throw fail(res, 'Kitap indirilemedi')
+    const part = await res.blob()
+    if (await gitSha(part) !== there.get(name)) throw new SyncError('Kitap eksik indi. Bağlantını kontrol edip yeniden dene.')
+    parts.push(part)
+  }
+  await db.putFile(b.id, parts.length > 1 ? new Blob(parts) : parts[0])
 }
 
 let openBook: string | null = null
