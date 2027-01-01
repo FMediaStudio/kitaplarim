@@ -20,7 +20,7 @@ const shell = (): Plugin => ({
   apply: 'build',
   transformIndexHtml: () => [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: CSP }, injectTo: 'head-prepend' }],
   closeBundle() {
-    const files = walk(out).map(f => relative(out, f).replaceAll('\\', '/')).filter(f => f !== 'sw.js' && !/\.map$|LICENSE|^yazi\/|^pdfjs\/(cmaps|standard_fonts|wasm|surum)/.test(f))
+    const files = walk(out).map(f => relative(out, f).replaceAll('\\', '/')).filter(f => f !== 'sw.js' && !/\.map$|LICENSE|^yazi\/|^ses\/|^pdfjs\/(cmaps|standard_fonts|wasm|surum)/.test(f))
     const h = createHash('sha256')
     for (const f of files) h.update(f).update(readFileSync(join(out, f)))
     const sw = readFileSync('src/sw.js', 'utf8').replace('__SURUM__', h.digest('hex').slice(0, 12)).replace('__DOSYALAR__', JSON.stringify(files))

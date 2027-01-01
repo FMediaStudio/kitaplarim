@@ -3,6 +3,7 @@ dist
 public/pdfjs
 public/fonts
 public/yazi
+public/ses
 test-results
 playwright-report
 test.log

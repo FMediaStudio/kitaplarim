@@ -16,11 +16,12 @@ self.addEventListener('fetch', e => {
     const page = e.request.mode === 'navigate'
     const hit = await (await caches.open(SURUM)).match(page ? 'index.html' : e.request, { ignoreSearch: true, ignoreVary: true })
     if (hit) return hit
-    if (!/\/(pdfjs|yazi)\//.test(u.pathname)) return fetch(e.request)
+    const ses = u.pathname.includes('/ses/') // doğal sesleri sayfa kendisi indirip saklar
+    if (!ses && !/\/(pdfjs|yazi)\//.test(u.pathname)) return fetch(e.request)
     const ek = await caches.open(EK), old = await ek.match(e.request, { ignoreVary: true })
     if (old) return old
     const res = await fetch(e.request)
-    if (res.ok) ek.put(e.request, res.clone())
+    if (res.ok && !ses) ek.put(e.request, res.clone())
     return res
   })())
 })

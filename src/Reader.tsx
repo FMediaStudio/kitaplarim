@@ -8,6 +8,7 @@ import { settle, union } from './merge'
 import { MarkSheet, Notes, Search, StyleSheet, emptySearch, Toc, VoiceSheet } from './panels'
 import { goHome, homeLink, useBackCloses } from './nav'
 import * as sync from './sync'
+import { adi, dogalMi, getDurum, uyandir, yokla } from './ses/dogal'
 import { Speaker, voicesFor, type SpeakState } from './tts'
 import type { Book, Mark, MarkColor, Position, RemotePosition, Settings } from './types'
 import { ago, notify, Sheet } from './ui'
@@ -39,6 +40,7 @@ export function Reader({ id, at, settings, update }: { id: string; at?: string; 
   const [writing, setWriting] = useState(false)
   const [speak, setSpeak] = useState<SpeakState>('kapali')
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
+  const [lang, setLang] = useState('tr')
   const [timer, setTimer] = useState<number | 'bolum'>(0)
   const [ask, setAsk] = useState<RemotePosition | null>(null)
 
@@ -311,17 +313,27 @@ export function Reader({ id, at, settings, update }: { id: string; at?: string; 
   }
 
   /* ---------- sesli okuma ---------- */
+  /** Seçili ses doğalsa, inmişse ve kitap Türkçeyse adı; değilse cihazın sesi okur. */
+  const natural = (lang: string) => { const v = live.current.settings.voice; return lang === 'tr' && dogalMi(v) && getDurum().hazir[adi(v)] ? adi(v) : null }
   const listen = async (from?: string) => {
     const e = engine.current
     if (!e) return
-    if (!('speechSynthesis' in window)) return notify('Bu tarayıcı sesli okumayı desteklemiyor. Chrome, Edge veya Safari kullan.')
-    speechSynthesis.speak(new SpeechSynthesisUtterance('')) // iPhone sesi yalnızca dokunma anında açılıyor
+    // iPhone sesi yalnızca dokunma anında açılıyor
+    if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''))
+    uyandir()
     setPanel(null); setSel(null); setActive(null); setChrome(false)
     e.clearSelection()
     const { list, from: at } = await e.sentences(from)
-    const v = await voicesFor(e.lang)
+    const [v] = await Promise.all([voicesFor(e.lang), yokla().catch(() => {})])
     setVoices(v)
-    if (!v.length && speechSynthesis.getVoices().length)
+    setLang(e.lang)
+    const dogal = natural(e.lang)
+    if (!dogal && !v.length && e.lang === 'tr' && (!('speechSynthesis' in window) || speechSynthesis.getVoices().length)) {
+      setPanel('ses')
+      return notify('Bu cihazda Türkçe konuşma sesi yok. Açılan listeden doğal bir ses indirebilirsin.', undefined, undefined, 12000)
+    }
+    if (!('speechSynthesis' in window) && !dogal) return notify('Bu tarayıcı sesli okumayı desteklemiyor. Chrome, Edge veya Safari kullan.')
+    if (!dogal && !v.length && speechSynthesis.getVoices().length)
       return notify(`Bu cihazda ${e.lang === 'tr' ? 'Türkçe' : 'kitabın dilinde'} konuşma sesi yok. Cihazının dil veya "metin okuma" ayarlarından sesi yükle.`, undefined, undefined, 12000)
     if (!list.length && e.kind === 'pdf' && !(await e.moreSentences()))
       return notify('Bu PDF’te seçilebilir metin yok, bu yüzden sesli okunamıyor.')
@@ -332,6 +344,7 @@ export function Reader({ id, at, settings, update }: { id: string; at?: string; 
       onError: m => notify(m, undefined, undefined, 12000),
     })
     s.lang = e.lang
+    s.dogal = dogal
     s.voice = v.find(x => x.voiceURI === live.current.settings.voice) ?? v[0] ?? null
     s.rate = live.current.settings.rate
     s.play(list, at)
@@ -340,6 +353,7 @@ export function Reader({ id, at, settings, update }: { id: string; at?: string; 
     const s = speaker.current
     if (!s) return
     s.rate = settings.rate
+    s.dogal = natural(s.lang)
     s.voice = voices.find(v => v.voiceURI === settings.voice) ?? voices[0] ?? null
     s.restart()
   }, [settings.rate, settings.voice])
@@ -411,7 +425,7 @@ export function Reader({ id, at, settings, update }: { id: string; at?: string; 
         <button type="button" className="oynat" onClick={() => speak === 'durdu' ? speaker.current?.resume() : speaker.current?.pause()}><Solid name={speak === 'durdu' ? 'play' : 'pause'} />{speak === 'durdu' ? 'Devam et' : speak === 'hazirlaniyor' ? 'Hazırlanıyor' : 'Duraklat'}</button>
         <button type="button" className="icon" aria-label="Önceki cümle" onClick={() => speaker.current?.step(-1)}><Solid name="prev" /></button>
         <button type="button" className="icon" aria-label="Sonraki cümle" onClick={() => speaker.current?.step(1)}><Solid name="next" /></button>
-        <button type="button" onClick={() => toggle('ses')}>Hız {settings.rate.toLocaleString('tr-TR')}×</button>
+        <button type="button" onClick={() => toggle('ses')}>Ses {settings.rate.toLocaleString('tr-TR')}×</button>
         <button type="button" className="icon" aria-label="Dinlemeyi kapat" onClick={() => speaker.current?.stop()}><Icon name="close" /></button>
       </div>}
       {ask && !writing ? <section className="sheet uzak" role="dialog" tabIndex={-1} ref={askBox} aria-label="Diğer cihazdaki yer"><h2>{ask.device} cihazında {ask.fraction > (here?.fraction ?? 0) ? 'daha ileridesin' : 'başka bir yerdesin'}</h2>
@@ -429,7 +443,7 @@ export function Reader({ id, at, settings, update }: { id: string; at?: string; 
       : panel === 'notlar' && !roomy ? <Sheet title="Notlar" className="uzun" onClose={() => setPanel(null)}>{notes}</Sheet>
       : panel === 'ara' && engine.current ? <Search engine={engine.current} memo={found} onGo={loc => { boxes.current = true; if (!wide) setPanel(null); jumping(); heading(engine.current?.showHit(loc)) }} onClose={() => { boxes.current = true; unbox(); setPanel(null) }} />
       : panel === 'yazi' ? <StyleSheet pdf={engine.current?.kind === 'pdf'} settings={settings} update={update} onClose={() => setPanel(null)} />
-      : panel === 'ses' && speaking ? <VoiceSheet settings={settings} update={update} voices={voices} timer={timer} setTimer={setTimer} onClose={() => setPanel(null)} />
+      : panel === 'ses' ? <VoiceSheet settings={settings} update={update} voices={voices} turkce={lang === 'tr'} timer={timer} setTimer={setTimer} onClose={() => setPanel(null)} />
       : null}
     </div>
     {notesBeside && <aside className="notpaneli" aria-label="Notlar"><h2>Notlar</h2>{notes}</aside>}

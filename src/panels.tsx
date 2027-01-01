@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { markColors, type Engine } from './engine/types'
 import { Icon } from './icons'
+import { abone, adi, dogalMi, durdur, getDurum, indir, yokla } from './ses/dogal'
+import { SESLER, type Dogal } from './ses/liste'
 import type { Mark, MarkColor, SearchHit, Settings, Theme, TocItem } from './types'
-import { Sheet } from './ui'
+import { Sheet, notify } from './ui'
 
 const colorNames: Record<MarkColor, string> = { altin: 'Altın', mavi: 'Mavi', pembe: 'Pembe' }
 
@@ -106,10 +108,25 @@ export function StyleSheet({ pdf, settings: s, update, onClose }: { pdf: boolean
   </Sheet>
 }
 
-export function VoiceSheet({ settings: s, update, voices, timer, setTimer, onClose }: { settings: Settings; update(p: Partial<Settings>): void; voices: SpeechSynthesisVoice[]; timer: number | 'bolum'; setTimer(t: number | 'bolum'): void; onClose(): void }) {
+export function VoiceSheet({ settings: s, update, voices, turkce, timer, setTimer, onClose }: { settings: Settings; update(p: Partial<Settings>): void; voices: SpeechSynthesisVoice[]; turkce: boolean; timer: number | 'bolum'; setTimer(t: number | 'bolum'): void; onClose(): void }) {
+  const d = useSyncExternalStore(abone, getDurum)
+  useEffect(() => { yokla().catch(() => {}) }, [])
+  const dogal = turkce && dogalMi(s.voice) && d.hazir[adi(s.voice)] ? s.voice : ''
+  const al = async (k: Dogal) => {
+    try { if (await indir(k)) update({ voice: `ses:${k}` }) }
+    catch (e) { console.warn(e); notify('Ses indirilemedi. İnternetini ve cihazdaki boş yeri kontrol edip yeniden dene.', undefined, undefined, 12000) }
+  }
   return <Sheet title="Ses ayarları" onClose={onClose}>
     <label className="kaydir"><span>Hız</span><input type="range" aria-label="Okuma hızı" min={.6} max={2} step={.1} value={s.rate} onChange={e => update({ rate: +e.target.value })} /><span>{s.rate.toLocaleString('tr-TR')}×</span></label>
-    {voices.length > 1 && <label className="secici">Ses<select value={voices.find(v => v.voiceURI === s.voice)?.voiceURI ?? voices[0].voiceURI} onChange={e => update({ voice: e.target.value })}>{voices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}</select></label>}
+    <fieldset className="sesler"><legend>Ses</legend>
+      {turkce && (Object.keys(SESLER) as Dogal[]).map(k => <div key={k}>
+        <label><input type="radio" name="ses" disabled={!d.hazir[k]} checked={dogal === `ses:${k}`} onChange={() => update({ voice: `ses:${k}` })} /><span>{SESLER[k].ad}<small>{SESLER[k].not}</small></span></label>
+        {d.inen === k ? <><button type="button" onClick={durdur}>Durdur</button><progress max={1} value={d.oran} aria-label={`${SESLER[k].ad} indiriliyor`} /></>
+          : d.hazir[k] === false && <button type="button" disabled={!!d.inen} onClick={() => al(k)} aria-label={`${SESLER[k].ad} sesini indir`}>İndir ({Math.round((d.eksik[k] ?? 0) / 1e6)} MB)</button>}
+      </div>)}
+      {voices.length > 0 && <div><label><input type="radio" name="ses" checked={!dogal} onChange={() => update({ voice: voices[0].voiceURI })} /><span>Cihazın sesi<small>{voices.length > 1 ? 'Aşağıdan seçebilirsin' : voices[0].name}</small></span></label></div>}
+      {!dogal && voices.length > 1 && <label className="secici">Cihazdaki sesler<select value={voices.find(v => v.voiceURI === s.voice)?.voiceURI ?? voices[0].voiceURI} onChange={e => update({ voice: e.target.value })}>{voices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}</select></label>}
+    </fieldset>
     <Choice label="Uyku zamanlayıcısı" value={String(timer)} options={[['0', 'Kapalı'], ['15', '15 dk'], ['30', '30 dk'], ['60', '60 dk'], ['bolum', 'Bölüm sonu']]} onChange={v => setTimer(v === 'bolum' ? v : +v)} />
   </Sheet>
 }

@@ -1,4 +1,6 @@
 import { chunk, type Sentence } from './sentences'
+import { cal, kapat, sus, uret } from './ses/dogal'
+import type { Dogal } from './ses/liste'
 
 export type SpeakState = 'kapali' | 'hazirlaniyor' | 'okuyor' | 'durdu'
 
@@ -26,6 +28,8 @@ export class Speaker {
   state: SpeakState = 'kapali'
   rate = 1
   voice: SpeechSynthesisVoice | null = null
+  /** Doluysa cihazın sesi yerine bu doğal ses okur. */
+  dogal: Dogal | null = null
   lang = 'tr'
   stopAtChapterEnd = false
   private list: Sentence[] = []
@@ -42,6 +46,7 @@ export class Speaker {
   private async awake() {
     try { if (!this.lock || this.lock.released) this.lock = await navigator.wakeLock?.request('screen') ?? null } catch { /* pil tasarrufu izin vermeyebilir */ }
   }
+  private hush() { if ('speechSynthesis' in window) speechSynthesis.cancel(); sus() }
   private sleep() { this.lock?.release().catch(() => {}); this.lock = null }
 
   /** Sonraki bölüm bir kez istenir; bu sırada duraklatıp sürdürmek bölüm atlatmaz. */
@@ -66,7 +71,7 @@ export class Speaker {
 
   private async speak() {
     const turn = ++this.turn
-    speechSynthesis.cancel()
+    this.hush()
     while (this.i >= this.list.length) {
       if (this.stopAtChapterEnd) return this.stop()
       const more = await this.load()
@@ -76,13 +81,28 @@ export class Speaker {
     this.awake()
     const s = this.list[this.i]
     this.o.onSentence(s)
-    for (const part of chunk(s.text)) {
-      const ok = await this.utter(part, turn)
+    const parts = chunk(s.text)
+    for (const [k, part] of parts.entries()) {
+      const ok = this.dogal ? await this.natural(parts, k, turn) : await this.utter(part, turn)
       if (turn !== this.turn) return
-      if (!ok) { this.o.onError('Ses çalınamadı. Cihazının ayarlarından Türkçe konuşma sesinin yüklü olduğunu kontrol et.'); return this.stop() }
+      if (!ok) { this.o.onError(this.dogal ? 'Doğal ses çalışmadı. Ses düğmesinden cihazın sesini seçip yeniden dene.' : 'Ses çalınamadı. Cihazının ayarlarından Türkçe konuşma sesinin yüklü olduğunu kontrol et.'); return this.stop() }
     }
     this.i++
     this.speak()
+  }
+
+  /** Cümle okunurken sonraki iki parça arkadan hazırlanır; arada bekleme olmaz. */
+  private async natural(parts: string[], k: number, turn: number) {
+    const ses = this.dogal!
+    const next = [...parts.slice(k), ...this.list.slice(this.i + 1, this.i + 3).flatMap(s => chunk(s.text))].slice(0, 3)
+    let limit = 0
+    try {
+      const a = await Promise.race([uret(ses, next, this.rate), new Promise<never>((_, no) => { limit = window.setTimeout(() => no(new Error('ses gecikti')), 60_000) })])
+      if (turn !== this.turn) return true
+      this.set('okuyor')
+      if (a.length) await cal(a, (k === parts.length - 1 ? .35 : .1) / this.rate)
+      return true
+    } catch (e) { if (turn === this.turn) console.warn(e); return false } finally { clearTimeout(limit) }
   }
 
   private utter(text: string, turn: number) {
@@ -102,7 +122,7 @@ export class Speaker {
   }
 
   // Android'de duraklatma güvenilir değil: durdurup cümlenin başından sürdürülür.
-  pause() { this.turn++; speechSynthesis.cancel(); this.sleep(); this.set('durdu') }
+  pause() { this.turn++; this.hush(); this.sleep(); this.set('durdu') }
   resume() { if (this.state === 'durdu') { this.set('hazirlaniyor'); this.speak() } }
   step(n: 1 | -1) {
     if (this.loading) return
@@ -110,6 +130,6 @@ export class Speaker {
     if (this.state === 'durdu') { if (this.list[this.i]) this.o.onSentence(this.list[this.i]) } else this.speak()
   }
   restart() { if (this.state === 'okuyor' || this.state === 'hazirlaniyor') this.speak() }
-  stop() { this.turn++; this.keep = null; if ('speechSynthesis' in window) speechSynthesis.cancel(); this.sleep(); this.set('kapali') }
+  stop() { this.turn++; this.keep = null; this.hush(); kapat(); this.sleep(); this.set('kapali') }
   destroy() { this.stop(); document.removeEventListener('visibilitychange', this.relock) }
 }
