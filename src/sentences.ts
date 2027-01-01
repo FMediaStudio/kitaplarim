@@ -62,7 +62,7 @@ export function sentencesFrom(root: Element, lang = 'tr', mode: 'blok' | 'pdf' =
           if (/\p{L}-$/u.test(text) && /^\p{Ll}/u.test(v)) {
             text = text.slice(0, -1)
             pieces[pieces.length - 1].len--
-          } else if (!/\s$/.test(text) && !/^\s/.test(v)) text += ' '
+          } else if (!/\s$/.test(text) && !/^\s/.test(v) && el.className !== 'tire') text += ' '
         }
         pieces.push({ node: t, start: text.length, from: 0, len: v.length })
         text += v

@@ -15,6 +15,8 @@ export interface EngineEvents {
   onLink(url: string): void
   /** Kullanıcı kitabı kaydırıyor ya da çeviriyor. */
   onInput(): void
+  /** PDF iki parmakla büyütüldü. */
+  onZoom(zoom: number): void
 }
 
 export interface Engine {
@@ -54,6 +56,13 @@ export const themes: Record<Settings['theme'], { bg: string; ink: string; dark: 
   sepya: { bg: '#f3e7cf', ink: '#3b2b17', dark: false, spoken: '#dccda9' },
   gri: { bg: '#3c434d', ink: '#eef1f5', dark: true, spoken: '#4b678f' },
   gece: { bg: '#000000', ink: '#c3c9d2', dark: true, spoken: '#2c4670' },
+}
+
+export const lines = { dar: 1.4, orta: 1.6, genis: 1.9 }
+export const families = {
+  atkinson: "'Atkinson Hyperlegible Next', Verdana, sans-serif",
+  literata: "Literata, Georgia, serif",
+  kitap: '',
 }
 
 export async function openEngine(host: HTMLElement, file: File, ev: EngineEvents, s: Settings, tagged: string): Promise<Engine> {

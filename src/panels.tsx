@@ -95,11 +95,13 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
 
 export function StyleSheet({ pdf, settings: s, update, onClose }: { pdf: boolean; settings: Settings; update(p: Partial<Settings>): void; onClose(): void }) {
   return <Sheet title="Yazı ayarları" onClose={onClose}>
-    {pdf ? <label className="kaydir"><span aria-hidden="true">−</span><input type="range" aria-label="Yakınlaştırma" min={.5} max={3} step={.1} value={s.zoom} onChange={e => update({ zoom: +e.target.value })} /><span>%{Math.round(s.zoom * 100)}</span></label>
+    {pdf && <Choice label="PDF görünümü" value={s.pdfView} options={[['sayfa', 'Özgün sayfa'], ['metin', 'Metin']]} onChange={pdfView => update({ pdfView })} />}
+    {pdf && s.pdfView === 'metin' && <p className="soluk">Yazı ekranına göre dizilir. Resimler ve tablolar özgün sayfada görünür.</p>}
+    {pdf && s.pdfView === 'sayfa' ? <label className="kaydir"><span aria-hidden="true">−</span><input type="range" aria-label="Yakınlaştırma" min={.5} max={3} step={.1} value={s.zoom} onChange={e => update({ zoom: +e.target.value })} /><span>%{Math.round(s.zoom * 100)}</span></label>
       : <><label className="kaydir"><span aria-hidden="true">A</span><input type="range" aria-label="Yazı boyutu" min={14} max={36} value={s.size} onChange={e => update({ size: +e.target.value })} /><span className="buyuk" aria-hidden="true">A</span></label>
-        <Choice label="Yazı tipi" value={s.font} options={[['atkinson', 'Atkinson'], ['literata', 'Literata'], ['kitap', 'Kitabınki']]} onChange={font => update({ font })} />
+        <Choice label="Yazı tipi" value={pdf && s.font === 'kitap' ? 'atkinson' : s.font} options={pdf ? [['atkinson', 'Atkinson'], ['literata', 'Literata']] : [['atkinson', 'Atkinson'], ['literata', 'Literata'], ['kitap', 'Kitabınki']]} onChange={font => update({ font })} />
         <Choice label="Satır aralığı" value={s.line} options={[['dar', 'Dar'], ['orta', 'Orta'], ['genis', 'Geniş']]} onChange={line => update({ line })} />
-        <Choice label="Okuma şekli" value={s.flow} options={[['sayfa', 'Sayfa çevir'], ['kaydir', 'Kaydır']]} onChange={flow => update({ flow })} /></>}
+        {!pdf && <Choice label="Okuma şekli" value={s.flow} options={[['sayfa', 'Sayfa çevir'], ['kaydir', 'Kaydır']]} onChange={flow => update({ flow })} />}</>}
     <fieldset><legend>Tema</legend><div className="bolmeli temalar">{([['beyaz', 'Beyaz'], ['sepya', 'Sepya'], ['gri', 'Gri'], ['gece', 'Gece']] as [Theme, string][]).map(([v, t]) => <button type="button" key={v} data-ornek={v} aria-pressed={s.theme === v} onClick={() => update({ theme: v })}>{t}</button>)}</div></fieldset>
   </Sheet>
 }

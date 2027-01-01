@@ -1,16 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Mark, SearchHit, Settings, TocItem } from '../types'
 import { detectLang, sentencesFrom, type Sentence } from '../sentences'
-import { markColor, themes, type Engine, type EngineEvents } from './types'
+import { families, lines, markColor, themes, type Engine, type EngineEvents } from './types'
 import { loadFoliate, loadOverlayer, plain } from './foliate'
 import { cleanUrl } from './sanitize'
 
-const lines = { dar: 1.4, orta: 1.6, genis: 1.9 }
-const families = {
-  atkinson: "'Atkinson Hyperlegible Next', Verdana, sans-serif",
-  literata: "Literata, Georgia, serif",
-  kitap: '',
-}
 const face = (name: string, file: string) => (['latin', 'latin-ext'] as const).flatMap(sub => (['normal', 'italic'] as const).map(style =>
   `@font-face{font-family:${name};font-style:${style};font-weight:200 900;font-display:swap;src:url("${new URL(`fonts/${file}-${sub}-${style}.woff2`, document.baseURI).href}") format("woff2");unicode-range:${sub === 'latin'
     ? 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122'

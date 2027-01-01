@@ -106,6 +106,8 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
   /** Bağlantı, arama, içindekiler ya da kaydırıcıyla atlanırsa önceki yere dönülebilir. */
   /** Kararı ertelenen yer; diğer cihaz ilerlemedikçe bu açılışta yeniden sorulmaz. */
   const later = useRef('')
+  const change = useRef(update)
+  change.current = update
   const origin = useRef<{ from: Location; timer: number } | null>(null)
   /** Kullanıcı okumayı sürdürüyor: dönülecek yer artık geçerli değil. */
   const reading = useCallback(() => { moved(); clearTimeout(origin.current?.timer); origin.current = null }, [moved])
@@ -187,6 +189,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
         },
         onKey: k => key.current(k),
         onInput: reading,
+        onZoom: zoom => change.current({ zoom }),
         onJump: jumping,
         onLink(url) {
           let host = url
@@ -259,7 +262,7 @@ export function Reader({ id, settings, update }: { id: string; settings: Setting
     }
   }, [id, save, flush, checkRemote, keepDraft, moved, jumping, reading])
 
-  useEffect(() => { free.current = 0; engine.current?.apply(settings) }, [settings.theme, settings.font, settings.size, settings.line, settings.flow, settings.zoom])
+  useEffect(() => { free.current = 0; engine.current?.apply(settings) }, [settings.theme, settings.font, settings.size, settings.line, settings.flow, settings.zoom, settings.pdfView])
   useEffect(() => {
     let w = host.current!.clientWidth
     const ro = new ResizeObserver(([e]) => { if (Math.abs(e.contentRect.width - w) > 1) { w = e.contentRect.width; free.current = 0 } })

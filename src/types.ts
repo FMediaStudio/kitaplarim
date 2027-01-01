@@ -57,6 +57,8 @@ export interface Settings {
   line: 'dar' | 'orta' | 'genis'
   flow: 'sayfa' | 'kaydir'
   zoom: number
+  /** PDF: özgün sayfa ya da ekrana göre dizilen yazı. */
+  pdfView: 'sayfa' | 'metin'
   view: 'liste' | 'kapak'
   rate: number
   voice: string
@@ -64,7 +66,7 @@ export interface Settings {
 }
 
 export const defaultSettings: Settings = {
-  theme: 'beyaz', font: 'atkinson', size: 20, line: 'orta', flow: 'sayfa', zoom: 1,
+  theme: 'beyaz', font: 'atkinson', size: 20, line: 'orta', flow: 'sayfa', zoom: 1, pdfView: 'sayfa',
   view: 'liste', rate: 1, voice: '', notesOpen: true,
 }
 

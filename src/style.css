@@ -1,5 +1,7 @@
 @font-face{font-family:'Atkinson Hyperlegible Next';font-weight:200 800;font-display:swap;src:url('/fonts/atkinson-hyperlegible-next-latin-normal.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122}
 @font-face{font-family:'Atkinson Hyperlegible Next';font-weight:200 800;font-display:swap;src:url('/fonts/atkinson-hyperlegible-next-latin-ext-normal.woff2') format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-02BA,U+1E00-1E9F,U+20A0-20AB,U+20AD-20CF}
+@font-face{font-family:'Literata';font-weight:200 900;font-display:swap;src:url('/fonts/literata-latin-normal.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122}
+@font-face{font-family:'Literata';font-weight:200 900;font-display:swap;src:url('/fonts/literata-latin-ext-normal.woff2') format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-02BA,U+1E00-1E9F,U+20A0-20AB,U+20AD-20CF}
 
 /* Ana renkler: lacivert #192536, altın #bc9e73. */
 :root{--zemin:#eef2f7;--kagit:#fff;--murekkep:#192536;--lacivert:#192536;--ustunde:#fff;--soluk:#556276;--iz:#cbd5e2;--kenar:#748196;--odak:var(--lacivert);--altin:#bc9e73;--sil:#a3223a;color-scheme:light}
@@ -9,7 +11,7 @@
 *{box-sizing:border-box}
 html,body,#root{height:100%}
 body{margin:0;background:var(--zemin);color:var(--murekkep);font:16px/1.45 'Atkinson Hyperlegible Next',Verdana,sans-serif;-webkit-tap-highlight-color:transparent;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-input,textarea,.textLayer{-webkit-user-select:text;user-select:text}
+input,textarea,.textLayer,.pdf-metin{-webkit-user-select:text;user-select:text}
 h1,h2,p,ul,ol,fieldset{margin:0;padding:0;border:0}
 ul{list-style:none}
 button,input,textarea,select{font:inherit;color:inherit}
@@ -152,7 +154,14 @@ legend{padding:0;margin-bottom:6px;color:var(--soluk);font-size:15px}
 .pdf[data-tema=sepya] .pdf-page{background:#f3e7cf}.pdf[data-tema=sepya] canvas{mix-blend-mode:multiply}
 .pdf[data-tema=gri] canvas{filter:invert(.86) hue-rotate(180deg)}.pdf[data-tema=gece] canvas{filter:invert(1) hue-rotate(180deg)}
 .pdf[data-tema=gri] .pdf-page,.pdf[data-tema=gece] .pdf-page{background:#000}
-.isaretler{position:absolute;inset:0;pointer-events:none}.isaretler i{position:absolute;mix-blend-mode:multiply}
+.pdf[data-gorunum=sayfa]{touch-action:pan-x pan-y}
+.pdf[data-gorunum=metin]{background:var(--pdf-zemin);overflow-anchor:none}
+.pdf .pdf-page.yazi{box-sizing:border-box;max-width:calc(var(--pdf-boy)*34);padding:0 24px;margin-bottom:0;background:none}
+.pdf-page.yazi::before{content:attr(data-n);display:block;padding:14px 0 10px;color:var(--pdf-yazi);opacity:.7;font-size:13px;line-height:20px;text-align:center}
+.pdf-metin{position:relative;color:var(--pdf-yazi);font:400 var(--pdf-boy)/var(--pdf-aralik) var(--pdf-tip);overflow-wrap:anywhere}
+.pdf-metin p{margin:0 0 .8em}.pdf-metin .baslik{font-size:1.2em;font-weight:700;line-height:1.35;margin:.6em 0}
+.pdf-metin .gizli,.pdf-metin .tire{display:none}.pdf-metin .bosluk::after{content:' '}
+.isaretler{position:absolute;inset:0;pointer-events:none}.isaretler i{position:absolute;margin:0;mix-blend-mode:multiply}
 .pdf[data-tema=gri] .isaretler i,.pdf[data-tema=gece] .isaretler i{mix-blend-mode:lighten}
 .textLayer{position:absolute;inset:0;overflow:clip;line-height:1;text-size-adjust:none;forced-color-adjust:none;transform-origin:0 0;text-align:initial;--min-font-size:1;--text-scale-factor:calc(var(--total-scale-factor)*var(--min-font-size));--min-font-size-inv:calc(1/var(--min-font-size));--scale-round-x:1px;--scale-round-y:1px}
 .textLayer span,.textLayer br{color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0% 0%}

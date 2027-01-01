@@ -1,12 +1,14 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Mark, SearchHit, Settings, TocItem } from '../types'
 import { detectLang, sentencesFrom } from '../sentences'
-import { markColor, themes, type Engine, type EngineEvents } from './types'
+import { families, lines, markColor, themes, type Engine, type EngineEvents } from './types'
 import { loadPdfjs, pdfOptions } from './foliate'
+import { blocksOf, buildText } from './pdfText'
 
 export const MAX_PAGES = 20_000
 
-interface Page { n: number; el: HTMLElement; w: number; h: number; scale: number; ready?: Promise<void>; text?: HTMLElement; overlay?: HTMLElement; cancel?: () => void }
+interface Page { n: number; el: HTMLElement; w: number; h: number; scale: number; ready?: Promise<void>; text?: HTMLElement; overlay?: HTMLElement; cancel?: () => void; /** Metin görünümünde ölçülen boy. */ tall?: number; /** Yazısı olmayan (taranmış) sayfa: metin görünümünde de resmi gösterilir. */ picture?: boolean }
+const MIN = .5, MAX = 3
 
 export const parsePdfLoc = (loc: string) => {
   const m = loc.match(/^pdf:(\d+)(?::(\d+)-(\d+)|:([\d.]+))?$/)
@@ -35,6 +37,23 @@ function offsetOf(root: Element, node: Node, offset: number): number {
   r.setEnd(node, offset)
   return textNodes(root).reduce((s, n) => !r.intersectsNode(n) ? s : s + (n === r.endContainer ? r.endOffset : n.data.length), 0)
 }
+/** Aralığın satır satır kutuları. Paragrafın tamamı seçiliyken tarayıcı bir de paragrafın kendi kutusunu verir; o alınmaz. */
+function lineRects(range: Range): DOMRect[] {
+  const root = range.commonAncestorContainer, out: DOMRect[] = []
+  for (const n of root.nodeType === 3 ? [root as Text] : textNodes(root as Element)) {
+    if (!range.intersectsNode(n)) continue
+    const r = document.createRange()
+    r.setStart(n, n === range.startContainer ? range.startOffset : 0)
+    r.setEnd(n, n === range.endContainer ? range.endOffset : n.data.length)
+    for (const b of r.getClientRects()) {
+      if (b.width < 1) continue
+      const last = out.at(-1), gap = last ? b.left - last.right : -1
+      if (last && Math.abs(last.top - b.top) < 2 && Math.abs(last.height - b.height) < 2 && gap >= -1 && gap < b.height * .6) out[out.length - 1] = new DOMRect(last.left, last.top, b.right - last.left, last.height)
+      else out.push(b)
+    }
+  }
+  return out
+}
 const fold = (s: string) => s.toLocaleLowerCase('tr')
 
 /** Satır sonlarını boşluğa çevirir, tireyle bölünen kelimeyi birleştirir; map her harfin sayfadaki sırasıdır. */
@@ -61,32 +80,41 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
   const scroller = document.createElement('div')
   scroller.className = 'pdf'
   scroller.tabIndex = -1
+  const inner = document.createElement('div')
+  scroller.append(inner)
   host.append(scroller)
 
   let settings = initial, marks: Mark[] = [], hits = new Map<number, [number, number][]>(), alive = true
-  let lang = detectLang('', tagged), current = 1, speakingPage = 1, spoken: Range | null = null, selecting = false
+  let lang = detectLang('', tagged), current = 1, speakingPage = 1, spoken: [number, number, number] | null = null, selecting = false
   const toc: TocItem[] = []
+  const flowing = () => settings.pdfView === 'metin'
 
   const first = (await pdf.getPage(1)).getViewport({ scale: 1 })
   const pages: Page[] = Array.from({ length: pdf.numPages }, (_, i) => {
     const el = document.createElement('div')
     el.className = 'pdf-page'
     el.dataset.n = String(i + 1)
-    scroller.append(el)
+    inner.append(el)
     return { n: i + 1, el, w: first.width, h: first.height, scale: 1 }
   })
 
   let space = 0
   const measure = () => { space = Math.min(scroller.clientWidth - (scroller.clientWidth > 700 ? 48 : 0), 900) }
   const size = (p: Page) => {
-    p.scale = space / p.w * settings.zoom
+    const text = flowing() && !p.picture
+    p.el.classList.toggle('yazi', text)
+    if (text) {
+      p.el.style.width = ''
+      p.el.style.height = `${p.tall ?? Math.round(scroller.clientHeight * 1.2)}px`
+      return
+    }
+    p.scale = space / p.w * (flowing() ? 1 : settings.zoom)
     p.el.style.width = `${p.w * p.scale}px`
     p.el.style.height = `${p.h * p.scale}px`
   }
   const rectsIn = (p: Page, r: Range, cls: string, color: string) => {
     const box = p.el.getBoundingClientRect()
-    for (const b of r.getClientRects()) {
-      if (b.width < 1) continue
+    for (const b of lineRects(r)) {
       const d = document.createElement('i')
       d.className = cls
       d.style.cssText = `left:${b.left - box.left}px;top:${cls === 'cizgi' ? b.bottom - box.top - b.height * .4 : b.top - box.top}px;width:${b.width}px;height:${b.height * (cls === 'cizgi' ? .36 : 1)}px;background:${color}`
@@ -103,12 +131,45 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
       if (r) rectsIn(p, r, 'cizgi', markColor(m.color, settings.theme))
     }
     for (const [a, b] of hits.get(p.n) ?? []) { const r = rangeAt(p.text, a, b); if (r) rectsIn(p, r, 'bulunan', themes[settings.theme].spoken) }
-    if (spoken && p.text.contains(spoken.startContainer)) rectsIn(p, spoken, 'ses', themes[settings.theme].spoken)
+    if (spoken?.[0] === p.n) { const r = rangeAt(p.text, spoken[1], spoken[2]); if (r) rectsIn(p, r, 'ses', themes[settings.theme].spoken) }
   }
 
-  const render = (p: Page): Promise<void> => p.ready ??= (async () => {
+  /** Sayfa boyu değişince okunan satır yerinde kalır. */
+  const resize = (p: Page, change: () => void) => {
+    const keep = place(), el = pages[keep.page - 1].el, top = scroller.scrollTop, was = el.offsetTop
+    const end = top > 0 && top + scroller.clientHeight >= scroller.scrollHeight - 2
+    change()
+    if (end) scroller.scrollTop = scroller.scrollHeight
+    else if (p.n < keep.page) scroller.scrollTop = top + el.offsetTop - was
+    else if (p.n === keep.page) jump(keep.page, keep.ratio)
+  }
+
+  const render = (p: Page): Promise<void> => p.ready ??= draw(p)
+  const draw = async (p: Page) => {
+    let cancelled = false, task: any
+    p.cancel = () => { cancelled = true; task?.cancel() }
+    try { await drawPage(p, () => cancelled || !alive, t => { task = t }) } catch (e) { if (!cancelled) { p.ready = undefined; console.warn(e) } }
+  }
+  const drawPage = async (p: Page, stopped: () => boolean, started: (t: any) => void) => {
     const page = await pdf.getPage(p.n)
-    if (!alive) return
+    if (stopped()) return
+    const overlay = document.createElement('div')
+    overlay.className = 'isaretler'
+    if (flowing()) {
+      const { items } = await page.getTextContent()
+      if (stopped()) return
+      if (items.some((i: any) => /[\p{L}\p{N}]/u.test(i.str ?? ''))) {
+        const text = buildText(blocksOf(items))
+        resize(p, () => { p.el.replaceChildren(overlay, text); p.el.style.height = 'auto'; p.tall = p.el.offsetHeight })
+        p.text = text
+        p.overlay = overlay
+        paint(p)
+        frame ||= requestAnimationFrame(update) // kısa sayfalarda ekranın altı boş kalmasın
+        return
+      }
+      p.picture = true
+      resize(p, () => size(p))
+    }
     const base = page.getViewport({ scale: 1 })
     if (base.width !== p.w || base.height !== p.h) {
       const keep = place()
@@ -122,27 +183,28 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
     canvas.width = Math.floor(viewport.width * dpr)
     canvas.height = Math.floor(viewport.height * dpr)
     const task = page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport, transform: [dpr, 0, 0, dpr, 0, 0] })
-    let cancelled = false
-    p.cancel = () => { cancelled = true; task.cancel() }
-    try { await task.promise } catch (e) { if (cancelled) return; throw e }
+    started(task)
+    await task.promise
+    if (stopped()) return
     const text = document.createElement('div')
     text.className = 'textLayer'
     text.style.setProperty('--total-scale-factor', String(p.scale))
     text.style.setProperty('--scale-factor', String(p.scale))
-    const overlay = document.createElement('div')
-    overlay.className = 'isaretler'
     p.el.replaceChildren(canvas, overlay, text)
     await new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container: text, viewport }).render()
-    if (cancelled) return
+    if (stopped()) return
     p.text = text
     p.overlay = overlay
     paint(p)
-  })().catch(e => { p.ready = undefined; console.warn(e) })
+  }
 
-  const release = (p: Page) => {
+  /** keep: yenisi çizilene kadar eski görüntü kalır, sayfa yanıp sönmez. */
+  const release = (p: Page, keep = false) => {
     p.cancel?.()
     p.ready = p.text = p.overlay = p.cancel = undefined
-    p.el.replaceChildren()
+    const old = keep && p.el.querySelector('canvas')
+    p.el.replaceChildren(...old ? [old] : [])
+    if (p.tall && p.el.classList.contains('yazi')) p.el.style.height = `${p.tall}px`
   }
 
   const place = () => {
@@ -162,15 +224,17 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
     return l || `Sayfa ${page}`
   }
   const tocPages = new Map<string, number>()
-  let frame = 0
+  let frame = 0, spot = { page: 1, ratio: 0 }, width = scroller.clientWidth, rt = 0
   const update = () => {
     frame = 0
-    if (!alive) return
-    const { page, ratio } = place()
+    if (!alive || pinch || rt || scroller.clientWidth !== width) return
+    const { page, ratio } = spot = place()
     current = page
+    let last = page + 2
+    if (flowing()) while (last < pages.length && pages[last - 1].el.offsetTop < scroller.scrollTop + scroller.clientHeight * 2) last++
     const near = (n: number) => Math.abs(n - page)
     for (const p of pages) {
-      if (near(p.n) <= 2) render(p)
+      if (p.n >= page - 2 && p.n <= last) render(p)
       else if (p.ready && near(p.n) > 6 && p.n !== speakingPage) release(p)
     }
     const end = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
@@ -178,19 +242,82 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
   }
   scroller.addEventListener('scroll', () => { frame ||= requestAnimationFrame(update) }, { passive: true })
 
-  const relayout = () => {
-    const keep = place()
+  const refit = () => {
     measure()
-    for (const p of pages) { release(p); size(p) }
+    for (const p of pages) { release(p, !flowing() && Math.abs(p.n - current) <= 2); p.tall = undefined; size(p) }
+  }
+  // Yazı, yeni genişlik ya da tip gelince biz ölçemeden yeniden dizilir; bu yüzden son okunan yer kullanılır.
+  const relayout = (keep = flowing() ? spot : place()) => {
+    refit()
     jump(keep.page, keep.ratio)
     update()
   }
-  let width = scroller.clientWidth, rt = 0
+  const fontsIn = () => { if (flowing()) relayout() }
+  document.fonts.addEventListener('loadingdone', fontsIn)
+
+  /* ---------- iki parmakla büyütme ---------- */
+  // Parmaklar ekrandayken görüntü yalnızca esnetilir; bırakılınca sayfa yeni boyda net çizilir.
+  let pinch: { el: HTMLElement; rx: number; ry: number; x0: number; y0: number; x: number; y: number; k: number } | null = null, pinched = -1e9
+  const pinchStart = (x: number, y: number) => {
+    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('.pdf-page') ?? pages[place().page - 1].el
+    const b = el.getBoundingClientRect(), i = inner.getBoundingClientRect()
+    pinch = { el, rx: (x - b.left) / b.width, ry: (y - b.top) / b.height, x0: x, y0: y, x, y, k: 1 }
+    inner.style.transformOrigin = `${x - i.left}px ${y - i.top}px`
+  }
+  const pinchMove = (x: number, y: number, k: number) => {
+    if (!pinch) return
+    pinch.x = x; pinch.y = y
+    pinch.k = Math.min(MAX / settings.zoom, Math.max(MIN / settings.zoom, k))
+    inner.style.transform = `translate(${x - pinch.x0}px,${y - pinch.y0}px) scale(${pinch.k})`
+  }
+  const pinchEnd = () => {
+    if (!pinch) return
+    const { el, rx, ry, x, y, k } = pinch
+    let zoom = Math.round(settings.zoom * k * 100) / 100
+    if (Math.abs(zoom - 1) < .07) zoom = 1
+    pinch = null
+    pinched = performance.now()
+    inner.style.transform = inner.style.transformOrigin = ''
+    const box = scroller.getBoundingClientRect(), changed = zoom !== settings.zoom
+    if (changed) { settings = { ...settings, zoom }; refit() }
+    scroller.scrollTop = el.offsetTop + ry * el.offsetHeight - (y - box.top)
+    scroller.scrollLeft = el.offsetLeft + rx * el.offsetWidth - (x - box.left)
+    update()
+    if (changed) ev.onZoom(zoom)
+  }
+  const two = (e: TouchEvent) => { const [a, b] = e.touches; return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1 } }
+  let spread = 1
+  scroller.addEventListener('touchstart', e => {
+    if (flowing() || e.touches.length !== 2) return
+    if (e.cancelable) e.preventDefault()
+    const t = two(e)
+    spread = t.d
+    pinchStart(t.x, t.y)
+  }, { passive: false })
+  scroller.addEventListener('touchmove', e => {
+    if (!pinch || e.touches.length < 2) return
+    if (e.cancelable) e.preventDefault()
+    const t = two(e)
+    pinchMove(t.x, t.y, t.d / spread)
+  }, { passive: false })
+  const lift = (e: TouchEvent) => { if (e.touches.length < 2) pinchEnd() }
+  scroller.addEventListener('touchend', lift)
+  scroller.addEventListener('touchcancel', lift)
+  // Bilgisayarda dokunmatik yüzeyde iki parmak ya da Ctrl + tekerlek.
+  let wheel = 0
+  scroller.addEventListener('wheel', e => {
+    if (!e.ctrlKey || flowing()) return
+    e.preventDefault()
+    if (!pinch) pinchStart(e.clientX, e.clientY)
+    pinchMove(pinch!.x0, pinch!.y0, pinch!.k * Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) / 200))
+    clearTimeout(wheel)
+    wheel = window.setTimeout(pinchEnd, 160)
+  }, { passive: false })
   const ro = new ResizeObserver(() => {
     if (scroller.clientWidth === width) return
     width = scroller.clientWidth
     clearTimeout(rt)
-    rt = window.setTimeout(relayout, 120)
+    rt = window.setTimeout(() => { rt = 0; relayout() }, 120)
   })
   ro.observe(scroller)
 
@@ -221,12 +348,12 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
   scroller.addEventListener('click', e => {
     e.preventDefault() // Android Chrome dokunulan kelimeyi aramaya kalkmasın
     const p = pageOf(e.target as Node)
-    if (getSelection()?.isCollapsed === false) return
+    if (getSelection()?.isCollapsed === false || performance.now() - pinched < 400) return
     if (p?.text) for (const m of marks) {
       const l = m.kind === 'line' ? parsePdfLoc(m.loc) : null
       if (l?.page !== p.n || l.from == null) continue
       const r = rangeAt(p.text, l.from, l.to!)
-      if (r && Array.from(r.getClientRects()).some(b => b.left <= e.clientX && b.right >= e.clientX && b.top <= e.clientY && b.bottom >= e.clientY)) return ev.onMark(m.loc)
+      if (r && lineRects(r).some(b => b.left <= e.clientX && b.right >= e.clientX && b.top <= e.clientY && b.bottom >= e.clientY)) return ev.onMark(m.loc)
     }
     if (!hadSelection) ev.onTap('orta')
   })
@@ -243,13 +370,17 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
   }
   if (flat) await addToc(flat, 0)
 
+  const spots = new WeakMap<Range, [number, number, number]>()
   const pageSentences = async (n: number) => {
     const p = pages[n - 1]
     speakingPage = n
     await render(p)
     if (!p.text) return []
     if (lang !== 'tr') lang = detectLang(p.text.textContent ?? '', lang)
-    return sentencesFrom(p.text, lang, 'pdf')
+    const list = sentencesFrom(p.text, lang, 'pdf')
+    // Görünüm ya da boyut değişince sayfa yeniden çizilir; cümlenin yeri harf sırasıyla bulunur.
+    for (const s of list) spots.set(s.range, [n, offsetOf(p.text, s.range.startContainer, s.range.startOffset), offsetOf(p.text, s.range.endContainer, s.range.endOffset)])
+    return list
   }
 
   const engine: Engine = {
@@ -286,10 +417,13 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
     next: () => scroller.scrollBy({ top: scroller.clientHeight * .9 }),
     prev: () => scroller.scrollBy({ top: -scroller.clientHeight * .9 }),
     apply(s) {
-      const zoomed = s.zoom !== settings.zoom
+      const was = settings, keep = place()
       settings = s
       scroller.dataset.tema = s.theme
-      if (zoomed) relayout()
+      scroller.dataset.gorunum = s.pdfView
+      const css = { '--pdf-zemin': themes[s.theme].bg, '--pdf-yazi': themes[s.theme].ink, '--pdf-boy': `${s.size}px`, '--pdf-aralik': lines[s.line], '--pdf-tip': families[s.font] || families.atkinson }
+      for (const [k, v] of Object.entries(css)) scroller.style.setProperty(k, String(v))
+      if (s.pdfView !== was.pdfView || (flowing() ? s.size !== was.size || s.line !== was.line || s.font !== was.font : s.zoom !== was.zoom)) relayout(keep)
       pages.forEach(paint)
     },
     setMarks(m) { marks = m; pages.forEach(paint) },
@@ -336,17 +470,21 @@ export async function openPdf(host: HTMLElement, file: File, ev: EngineEvents, i
       return null
     },
     highlight(r) {
-      spoken = r
+      spoken = r && spots.get(r) || null
       pages.forEach(p => { if (p.text) paint(p) })
-      if (!r) return
-      const b = r.getBoundingClientRect(), h = scroller.getBoundingClientRect()
+      const text = spoken && pages[spoken[0] - 1].text, at = text && rangeAt(text, spoken![1], spoken![2])
+      if (!at || pinch) return
+      const b = at.getBoundingClientRect(), h = scroller.getBoundingClientRect()
       if (b.top < h.top || b.bottom > h.bottom - 90) scroller.scrollTop = Math.max(pages[speakingPage - 1].el.offsetTop, scroller.scrollTop + b.top - h.top - h.height * .2)
     },
     destroy() {
       alive = false
       ro.disconnect()
+      clearTimeout(rt)
+      clearTimeout(wheel)
+      document.fonts.removeEventListener('loadingdone', fontsIn)
       document.removeEventListener('selectionchange', onSelection)
-      pages.forEach(release)
+      pages.forEach(p => release(p))
       scroller.remove()
       pdf.destroy()
     },
@@ -362,7 +500,7 @@ function sentencesText(root: Element, from: number, to: number): string {
     if (b > a) {
       const v = n.data.slice(a, b)
       if (/\p{L}-$/u.test(out) && /^\p{Ll}/u.test(v)) out = out.slice(0, -1) + v
-      else out += (out && !/\s$/.test(out) && !/^\s/.test(v) ? ' ' : '') + v
+      else out += (out && !/\s$/.test(out) && !/^\s/.test(v) && n.parentElement?.className !== 'tire' ? ' ' : '') + v
     }
     sum += n.data.length
   }
